@@ -273,3 +273,14 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
   .rk-tbl th:first-child, .rk-tbl td:first-child { display: none; }
   .rk-tbl th, .rk-tbl td { padding-left: 6px; padding-right: 6px; }
 }
+
+/* league switch (NBA / NFL) */
+.league-switch { display: flex; background: rgba(255,255,255,.1); border-radius: 999px; padding: 3px; gap: 2px; }
+.league-switch button { border: 0; background: none; color: #c9d0de; font: inherit; font-weight: 700; font-size: .85rem; padding: 6px 12px;
+  border-radius: 999px; cursor: pointer; min-height: 32px; letter-spacing: .3px; }
+.league-switch button.on { background: var(--accent); color: #fff; }
+.league-switch button:not(.on):hover { color: #fff; }
+@media (max-width: 720px) { .top-in { gap: 12px; } .league-switch { margin-left: auto; } .top-in .top-search { margin-left: 0; } }
+.boxcat { font-size: .85rem; text-transform: uppercase; letter-spacing: .5px; color: var(--ink2); margin: 16px 0 6px; }
+.boxcat:first-of-type { margin-top: 8px; }
+.leaders .pl small { display: block; font-size: .72rem; line-height: 1.25; margin-top: 2px; }
