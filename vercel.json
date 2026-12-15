@@ -1,0 +1,9 @@
+{
+  "rewrites": [
+    { "source": "/proxy/site.api.espn.com/:path*", "destination": "https://site.api.espn.com/:path*" },
+    { "source": "/proxy/site.web.api.espn.com/:path*", "destination": "https://site.web.api.espn.com/:path*" }
+  ],
+  "headers": [
+    { "source": "/proxy/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, s-maxage=15, max-age=10" }] }
+  ]
+}

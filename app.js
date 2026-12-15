@@ -45,10 +45,18 @@ const headshot = a => {
 
 // ------------------------------------------------------------------ data
 const cache = new Map();
+const PROXY = String(window.COURTSIDE_PROXY || '').trim().replace(/\/+$/, '');
+// ESPN requests go through the Cloudflare Worker set in config.js (if any).
+const viaProxy = url => PROXY && /^https:\/\/site(\.web)?\.api\.espn\.com\//.test(url) ? `${PROXY}/${url.slice(8)}` : url;
 async function getJSON(url, { maxAge = 15000 } = {}) {
   const hit = cache.get(url);
   if (hit && Date.now() - hit.t < maxAge) return hit.data;
-  const res = await fetch(url, { cache: 'no-store' });
+  let res;
+  try { res = await fetch(viaProxy(url), { cache: 'no-store' }); }
+  catch (e) {
+    throw new Error(PROXY ? `Couldn't reach the data proxy (${e.message})`
+      : `ESPN blocked the request (${e.message}). Set up the Cloudflare Worker and add its address to config.js`);
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   cache.set(url, { t: Date.now(), data });

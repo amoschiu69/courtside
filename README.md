@@ -2,7 +2,7 @@
 
 A fast, mobile-first NBA app: live scores, box scores, play-by-play, win probability, standings, team pages, news and followed teams. Plain HTML/CSS/JavaScript, no build step, hosted free on GitHub Pages.
 
-**Live site:** https://amoschiu69.github.io/courtside/ · **Demo with sample data:** https://amoschiu69.github.io/courtside/?demo=1
+**Live site:** see the Vercel link in the repo's About box · **Demo with sample data:** https://amoschiu69.github.io/courtside/?demo=1
 
 | Games | Game page (phone) | Box score |
 |---|---|---|
@@ -37,6 +37,13 @@ A fast, mobile-first NBA app: live scores, box scores, play-by-play, win probabi
 - `demo/`: sample data in ESPN's JSON format (made by `tools/make_demo.py`), used with `?demo=1`
 
 Data comes from ESPN's public JSON endpoints (`site.api.espn.com`), fetched directly in the visitor's browser, so no server is needed. These endpoints are unofficial and undocumented, so they could change; the app shows a friendly error with a retry button if a request fails.
+
+## Hosting and live data
+Browsers block web pages from reading ESPN's JSON directly (ESPN doesn't send the CORS permission header), so ESPN requests must be forwarded through the site's own server.
+
+**Recommended: Vercel (free).** `vercel.json` forwards `/proxy/site.api.espn.com/...` and `/proxy/site.web.api.espn.com/...` to ESPN, so data comes from the same site and nothing is blocked. `config.js` switches this on automatically on `*.vercel.app`. Import the GitHub repo at vercel.com (framework preset: Other) and deploy.
+
+**Alternative:** a Cloudflare Worker (`worker/worker.js`), with its address in `config.js`, lets the GitHub Pages copy load live data too.
 
 ## Run locally
 ```bash
