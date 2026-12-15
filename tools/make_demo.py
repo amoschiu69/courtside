@@ -223,6 +223,13 @@ for gi, (aid, hid, state, hr, extra) in enumerate(GAMES):
 (OUT / "scoreboard.json").write_text(json.dumps({"events": events}))
 
 # standings
+def score_stats(tid, w):
+    ppg = round(106 + 14 * w / 28 + (tid % 5) * 0.7, 1)
+    opp = round(121 - 14 * w / 28 + (tid % 3) * 0.8, 1)
+    return [{"name": "avgPointsFor", "abbreviation": "PPG", "displayValue": f"{ppg:.1f}", "value": ppg},
+            {"name": "avgPointsAgainst", "abbreviation": "OPP PPG", "displayValue": f"{opp:.1f}", "value": opp},
+            {"name": "differential", "abbreviation": "DIFF", "displayValue": f"{ppg - opp:+.1f}", "value": ppg - opp}]
+
 def conf(code, name):
     ts = [t for t in TEAMS if t[5] == code]
     recs = sorted(((rng.randint(6, 24), t) for t in ts), key=lambda x: -x[0])
@@ -237,7 +244,7 @@ def conf(code, name):
             {"name": "playoffSeed", "displayValue": str(seed), "value": seed},
             {"name": "streak", "displayValue": rng.choice(["W", "L"]) + str(rng.randint(1, 5))},
             {"name": "Last Ten Games", "type": "lasttengames", "abbreviation": "L10", "displayValue": f"{min(w, 10) - rng.randint(0, 3)}-{10 - (min(w, 10) - rng.randint(0, 3))}"},
-        ]})
+        ] + score_stats(t[0], w)})
     return {"name": name, "abbreviation": code, "standings": {"entries": entries}}
 
 (OUT / "standings.json").write_text(json.dumps({"seasons": [{"displayName": "2025-26"}],

@@ -148,6 +148,7 @@ const routes = [
   [/^#day-(\d{8})$/, m => viewGames(fromYmd(m[1]))],
   [/^#game-(\d+)$/, m => viewGame(m[1])],
   [/^#standings$/, () => viewStandings()],
+  [/^#standings-ranks(?:-(off|def|net))?$/, m => viewRanks(m[1] || 'net')],
   [/^#team-(\d+)$/, m => viewTeam(m[1], 'overview')],
   [/^#news$/, () => viewNews()],
   [/^#search$/, () => viewSearch()],
@@ -473,6 +474,7 @@ async function viewStandings() {
   const confs = d.children || [];
   const season = d.seasons?.[0]?.displayName || '';
   $main.innerHTML = `<h1>Standings</h1>${season ? `<p class="muted" style="margin-top:-8px">${esc(season)} regular season</p>` : ''}
+  ${standTabs('table')}
   <div class="cols">${confs.map(c => {
     const entries = (c.standings?.entries || []).slice().sort((a, b) => (+stat(a, 'playoffSeed') || 99) - (+stat(b, 'playoffSeed') || 99));
     return `<section class="card box"><h2>${esc(c.name)}</h2><div class="scroll"><table class="tbl st-tbl">
@@ -489,6 +491,35 @@ async function viewStandings() {
   <div class="legend"><span><i style="background:var(--playoff)"></i>Playoff spot (1–6)</span><span><i style="background:var(--playin)"></i>Play-in (7–10)</span></div>`;
 }
 
+const standTabs = on => `<div class="subtabs" role="tablist">${[['table', 'Table', '#standings'], ['ranks', 'Offence & defence', '#standings-ranks']]
+  .map(([k, l, h]) => `<a class="btn ${k === on ? 'on' : ''}" href="${h}" role="tab" aria-selected="${k === on}">${l}</a>`).join('')}</div>`;
+async function viewRanks(sortKey) {
+  const token = ++renderToken;
+  $main.innerHTML = `<h1>Standings</h1>${standTabs('ranks')}<p class="loading">Loading rankings…</p>`;
+  let m;
+  try { m = await leagueRanks(await api.standings().catch(() => null)); }
+  catch (e) { m = null; }
+  if (token !== renderToken) return;
+  if (!m) { showError('Team scoring numbers are not available right now.', () => viewRanks(sortKey)); return; }
+  const key = { off: 'ppg', def: 'opp', net: 'net' }[sortKey];
+  const rows = m._list.slice().sort((a, b) => a[key + 'Rank'] - b[key + 'Rank']);
+  const fav = follows(), n = m._n;
+  const cell = (val, rank) => { const t = rankTier(rank, n);
+    return `<td class="num rk">${val}<span class="chip ${t.k}">${ord(rank)}</span></td>`; };
+  const th = (k, label) => `<th class="num"><a class="sortlink ${k === sortKey ? 'on' : ''}" href="#standings-ranks-${k}">${label}${k === sortKey ? ' ▾' : ''}</a></th>`;
+  $main.innerHTML = `<h1>Standings</h1>${standTabs('ranks')}
+    <section class="card box"><h2>Offence &amp; defence rankings</h2>
+    <p class="muted small" style="margin:4px 0 12px">Offence = points scored per game. Defence = points allowed per game (fewer is better). Net = the difference.
+      Tap a heading to sort. Not adjusted for pace, so fast-paced teams score and allow a little more.</p>
+    <div class="scroll"><table class="tbl st-tbl rk-tbl">
+      <thead><tr><th>#</th><th style="text-align:left">Team</th>${th('off', 'Offence')}${th('def', 'Defence')}${th('net', 'Net')}</tr></thead>
+      <tbody>${rows.map((x, i) => `<tr><td class="num">${i + 1}</td>
+        <td style="position:static"><a class="pname" href="#team-${esc(x.id)}">${teamLogo(x.team)}<span>${esc(x.team.shortDisplayName || x.team.name || x.team.displayName)}${fav.has(x.id) ? ' <span style="color:var(--accent)">★</span>' : ''}</span></a></td>
+        ${cell(x.ppg.toFixed(1), x.ppgRank)}${cell(x.opp.toFixed(1), x.oppRank)}${cell(sign(x.net), x.netRank)}</tr>`).join('')}</tbody>
+    </table></div></section>
+    <div class="legend"><span><i class="chipdot easy"></i>Top 10</span><span><i class="chipdot mid"></i>Middle</span><span><i class="chipdot hard"></i>Bottom 10</span></div>`;
+}
+
 // ------------------------------------------------------------------ view: team
 function winPctMap(standings) {
   const m = {};
@@ -501,6 +532,73 @@ function winPctMap(standings) {
   return m;
 }
 const fmtPct = p => (isFinite(p) ? p.toFixed(3).replace(/^0/, '') : '—');
+
+// ---- offence / defence rankings (points scored / allowed per game, all 30 teams)
+const num = v => parseFloat(String(v ?? '').replace(/[^\d.+-]/g, ''));
+function rankBy(list, key, asc) {
+  const sorted = list.filter(x => isFinite(x[key])).sort((a, b) => asc ? a[key] - b[key] : b[key] - a[key]);
+  sorted.forEach((x, i) => { x[key + 'Rank'] = i > 0 && sorted[i - 1][key] === x[key] ? sorted[i - 1][key + 'Rank'] : i + 1; });
+}
+function finishRanks(list) {
+  list.forEach(x => { x.net = Math.round((x.ppg - x.opp) * 10) / 10; });
+  rankBy(list, 'ppg', false); rankBy(list, 'opp', true); rankBy(list, 'net', false);
+  const m = {}; list.forEach(x => { m[x.id] = x; }); m._list = list; m._n = list.length;
+  return m;
+}
+// From standings (ESPN includes PPG / OPP PPG there). Returns null if those columns are missing.
+function ranksFromStandings(standings) {
+  const list = [];
+  for (const c of standings?.children || []) for (const e of c.standings?.entries || []) {
+    const w = num(stat(e, 'wins')), l = num(stat(e, 'losses')), gp = w + l;
+    let ppg = num(stat(e, 'avgPointsFor', 'PPG')), opp = num(stat(e, 'avgPointsAgainst', 'OPP PPG'));
+    if (!isFinite(ppg) && gp > 0) ppg = num(stat(e, 'pointsFor', 'PF')) / gp;
+    if (!isFinite(opp) && gp > 0) opp = num(stat(e, 'pointsAgainst', 'PA')) / gp;
+    if (isFinite(ppg) && isFinite(opp) && ppg > 50 && opp > 50) list.push({ id: String(e.team?.id), team: e.team || {}, ppg, opp, gp });
+  }
+  return list.length >= 20 ? finishRanks(list) : null;
+}
+// Fallback: work it out from every team's completed games.
+async function ranksFromSchedules() {
+  const teams = await allTeams();
+  const r = await Promise.allSettled(teams.map(t => api.schedule(t.id)));
+  const list = [];
+  r.forEach((x, i) => {
+    if (x.status !== 'fulfilled') return;
+    const gs = teamGames(x.value, teams[i].id, {}).filter(g => g.done && isFinite(g.ms) && isFinite(g.os));
+    if (gs.length) list.push({ id: String(teams[i].id), team: teams[i], ppg: avg(gs.map(g => g.ms)), opp: avg(gs.map(g => g.os)), gp: gs.length });
+  });
+  return list.length >= 20 ? finishRanks(list) : null;
+}
+let leagueRanksCache = null;
+async function leagueRanks(standings) {
+  const fromStand = ranksFromStandings(standings);
+  if (fromStand) return fromStand;
+  if (leagueRanksCache && Date.now() - leagueRanksCache.t < 600000) return leagueRanksCache.m;
+  const m = await ranksFromSchedules().catch(() => null);
+  if (m) leagueRanksCache = { t: Date.now(), m };
+  return m;
+}
+const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+function rankTier(r, n = 30) {
+  if (!isFinite(r)) return { k: 'na', t: '—' };
+  if (r <= Math.round(n / 3)) return { k: 'easy', t: 'Top 10' };
+  if (r > n - Math.round(n / 3)) return { k: 'hard', t: 'Bottom 10' };
+  return { k: 'mid', t: 'Middle' };
+}
+const sign = v => (v >= 0 ? '+' : '') + v.toFixed(1);
+function rankCard(me, n) {
+  if (!me) return '';
+  const tile = (label, rank, val, sub) => { const t = rankTier(rank, n);
+    return `<div class="tile"><span>${label}</span><b class="num">${isFinite(rank) ? ord(rank) : '—'}<small class="of"> of ${n}</small></b>
+      <em><span class="chip ${t.k}">${t.t}</span> ${val} ${sub}</em></div>`; };
+  return `<section class="card box"><h2>Offence &amp; defence</h2>
+    <p class="muted small" style="margin:4px 0 12px">League rank. Offence = points scored per game, defence = points allowed per game (fewer is better).</p>
+    <div class="tiles">
+      ${tile('Offence', me.ppgRank, me.ppg.toFixed(1), 'pts/game')}
+      ${tile('Defence', me.oppRank, me.opp.toFixed(1), 'allowed')}
+      ${tile('Overall (net)', me.netRank, sign(me.net), 'per game')}
+    </div><p class="small" style="margin:10px 0 0"><a href="#standings-ranks">See all 30 teams ›</a></p></section>`;
+}
 function difficulty(p) {
   if (!isFinite(p)) return { k: 'na', t: '—' };
   if (p >= 0.6) return { k: 'hard', t: 'Hard' };
@@ -560,6 +658,9 @@ async function viewTeam(id, tab) {
   if (token !== renderToken) return;
   const team = t.team || {};
   const wp = winPctMap(stand);
+  const ranks = await leagueRanks(stand).catch(() => null);
+  if (token !== renderToken) return;
+  const rCard = ranks ? rankCard(ranks[String(id)], ranks._n) : '';
   const games = teamGames(sched, id, wp);
   const done = games.filter(x => x.done), left = games.filter(x => !x.done);
   const record = team.record?.items?.find(r => r.type === 'total')?.summary || team.record?.items?.[0]?.summary || (done.length ? `${done.filter(x => x.win).length}-${done.filter(x => !x.win).length}` : '');
@@ -605,7 +706,7 @@ async function viewTeam(id, tab) {
 
   const players = (roster?.athletes || []).flatMap(a => a.items || [a]);
   const views = {
-    overview: `<div class="panel">${sosCard}<div class="cols">
+    overview: `<div class="panel">${rCard}${sosCard}<div class="cols">
         <section class="group sched"><h2>Upcoming</h2><div class="list">${left.slice(0, 5).map(x => schedRow(x, id)).join('') || '<p class="empty">No upcoming games.</p>'}</div></section>
         <section class="group sched"><h2>Recent results</h2><div class="list">${done.slice(-5).reverse().map(x => schedRow(x, id)).join('') || '<p class="empty">No results yet.</p>'}</div></section></div></div>`,
     schedule: (() => {
@@ -614,7 +715,7 @@ async function viewTeam(id, tab) {
       return `<div class="panel">${Object.entries(months).map(([m, gs]) => `<section class="group sched"><h2>${esc(m)} · ${gs.filter(x => x.done).length ? split(gs.filter(x => x.done)) : gs.length + ' games'}</h2>
         <div class="list">${gs.map(x => schedRow(x, id)).join('')}</div></section>`).join('') || '<p class="empty">No schedule available.</p>'}</div>`;
     })(),
-    stats: `<div class="panel">${calc}${espnStats || (calc ? '' : '<p class="empty">No stats yet this season.</p>')}</div>`,
+    stats: `<div class="panel">${rCard}${calc}${espnStats || (calc ? '' : '<p class="empty">No stats yet this season.</p>')}</div>`,
     roster: players.length ? `<section class="card box"><div class="scroll"><table class="tbl">
       <thead><tr><th>Player</th><th>No.</th><th>Pos</th><th>Ht</th><th>Age</th></tr></thead>
       <tbody>${players.map(p => `<tr><td><a class="pname" href="#player-${esc(p.id)}">${headshot(p)}<span>${esc(p.displayName)}${(p.injuries || []).length ? ` <small style="color:var(--live)">${esc(p.injuries[0].status || 'Injured')}</small>` : ''}</span></a></td>

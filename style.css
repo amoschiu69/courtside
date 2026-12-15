@@ -260,3 +260,16 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
   .chip { padding: 2px 7px; font-size: .7rem; }
   .thero { padding: 16px; gap: 12px; }
 }
+
+/* offence / defence rankings */
+.tile b small.of { font-size: .8rem; font-weight: 600; color: var(--ink2); }
+.tile em .chip { margin-right: 4px; }
+.sortlink { color: inherit; text-decoration: none; }
+.sortlink.on { color: var(--accent); }
+.rk-tbl td.rk { white-space: nowrap; }
+.rk-tbl td.rk .chip { display: inline-block; min-width: 3.2em; text-align: center; margin-left: 8px; }
+@media (max-width: 600px) {
+  .rk-tbl td.rk .chip { display: block; width: fit-content; margin: 3px 0 0 auto; }
+  .rk-tbl th:first-child, .rk-tbl td:first-child { display: none; }
+  .rk-tbl th, .rk-tbl td { padding-left: 6px; padding-right: 6px; }
+}
