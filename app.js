@@ -6,6 +6,8 @@
 const DEMO = new URLSearchParams(location.search).has('demo');
 const SITE = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 const STANDINGS = 'https://site.api.espn.com/apis/v2/sports/basketball/nba/standings';
+const ATH = 'https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes';
+const SEARCH = 'https://site.web.api.espn.com/apis/common/v3/search';
 const LIVE_REFRESH_MS = 20000;
 const $main = document.getElementById('main');
 let refreshTimer = null;
@@ -64,6 +66,11 @@ const api = {
   schedule: id => DEMO ? getJSON(demoPath('schedule', id)) : getJSON(`${SITE}/teams/${id}/schedule`, { maxAge: 300000 }),
   roster: id => DEMO ? getJSON(demoPath('roster', id)) : getJSON(`${SITE}/teams/${id}/roster`, { maxAge: 3600000 }),
   news: () => DEMO ? getJSON(demoPath('news')) : getJSON(`${SITE}/news?limit=30`, { maxAge: 300000 }),
+  athlete: id => DEMO ? Promise.reject(new Error('demo')) : getJSON(`${ATH}/${id}`, { maxAge: 3600000 }),
+  gamelog: (id, season) => DEMO ? getJSON(demoPath('gamelog')) : getJSON(`${ATH}/${id}/gamelog${season ? '?season=' + season : ''}`, { maxAge: 120000 }),
+  athleteStats: id => DEMO ? getJSON(demoPath('athlete_stats')) : getJSON(`${ATH}/${id}/stats`, { maxAge: 3600000 }),
+  teamStats: id => DEMO ? getJSON(demoPath('team_stats')) : getJSON(`${SITE}/teams/${id}/statistics`, { maxAge: 600000 }),
+  search: q => DEMO ? Promise.resolve({ items: [] }) : getJSON(`${SEARCH}?query=${encodeURIComponent(q)}&limit=25`, { maxAge: 600000 }),
 };
 
 // Games for one local calendar day. ESPN groups games by US Eastern date,
@@ -133,14 +140,18 @@ const routes = [
   [/^#day-(\d{8})$/, m => viewGames(fromYmd(m[1]))],
   [/^#game-(\d+)$/, m => viewGame(m[1])],
   [/^#standings$/, () => viewStandings()],
-  [/^#team-(\d+)$/, m => viewTeam(m[1])],
+  [/^#team-(\d+)$/, m => viewTeam(m[1], 'overview')],
   [/^#news$/, () => viewNews()],
+  [/^#search$/, () => viewSearch()],
+  [/^#player-(\d+)$/, m => viewPlayer(m[1])],
+  [/^#team-(\d+)-(overview|schedule|stats|roster)$/, m => viewTeam(m[1], m[2])],
   [/^#following$/, () => viewFollowing()],
 ];
 function route() {
   clearTimeout(refreshTimer);
   const h = location.hash;
-  const section = h.startsWith('#standings') ? 'standings' : h.startsWith('#news') ? 'news' : h.startsWith('#following') ? 'following' : 'games';
+  const section = h.startsWith('#standings') ? 'standings' : h.startsWith('#news') ? 'news' : h.startsWith('#following') ? 'following'
+    : h.startsWith('#search') || h.startsWith('#player') ? 'search' : 'games';
   document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === section));
   for (const [re, fn] of routes) {
     const m = h.match(re);
@@ -296,7 +307,7 @@ function summaryTab(s, g) {
       const c = (side.leaders || []).find(x => x.name === name);
       const top = c?.leaders?.[0];
       if (!top) return '<div></div>';
-      return `<div class="pl ${right ? 'right' : ''}">${headshot(top.athlete)}<div><b class="num">${esc(top.displayValue?.split(' ')[0])}</b><span>${esc(top.athlete?.shortName || top.athlete?.displayName)}</span></div></div>`;
+      return `<a class="pl ${right ? 'right' : ''}" href="#player-${esc(top.athlete?.id)}">${headshot(top.athlete)}<div><b class="num">${esc(top.displayValue?.split(' ')[0])}</b><span>${esc(top.athlete?.shortName || top.athlete?.displayName)}</span></div></a>`;
     };
     if (cats.length) out.push(`<section class="card box"><h2>${g.state === 'pre' ? 'Season leaders' : 'Game leaders'}</h2><div class="leaders">
       ${cats.map(n => `<div class="lrow">${pl(la, n, false)}<div class="cat">${esc((la.leaders.find(c => c.name === n) || {}).displayName || n)}</div>${pl(lh, n, true)}</div>`).join('')}
@@ -363,7 +374,7 @@ function boxTab(s, g) {
       const i = boxSort.col;
       played.sort((a, b) => (parseFloat(b.stats[i]) || 0) - (parseFloat(a.stats[i]) || 0));
     }
-    const row = a => `<tr><td><a class="pname" href="#team-${esc(p.team?.id)}">${headshot(a.athlete)}<span>${esc(a.athlete?.shortName || a.athlete?.displayName)} <small>${esc(a.athlete?.position?.abbreviation || '')}${a.starter ? ' · S' : ''}</small></span></a></td>${(a.stats || []).map(v => `<td class="num">${esc(v)}</td>`).join('')}</tr>`;
+    const row = a => `<tr><td><a class="pname" href="#player-${esc(a.athlete?.id)}">${headshot(a.athlete)}<span>${esc(a.athlete?.shortName || a.athlete?.displayName)} <small>${esc(a.athlete?.position?.abbreviation || '')}${a.starter ? ' · S' : ''}</small></span></a></td>${(a.stats || []).map(v => `<td class="num">${esc(v)}</td>`).join('')}</tr>`;
     return `<section class="card box"><h2 style="display:flex;gap:10px;align-items:center">${teamLogo(p.team)}${esc(p.team?.displayName)}</h2>
       <div class="scroll"><table class="tbl" data-team="${ti}"><thead><tr><th>Player</th>${labels.map((l, i) => `<th data-col="${i}" class="${boxSort && boxSort.team === ti && boxSort.col === i ? 'sorted' : ''}" title="Sort">${esc(l)}</th>`).join('')}</tr></thead>
       <tbody>${played.map(row).join('')}
@@ -471,42 +482,343 @@ async function viewStandings() {
 }
 
 // ------------------------------------------------------------------ view: team
-async function viewTeam(id) {
-  const token = ++renderToken;
-  $main.innerHTML = '<p class="loading">Loading team…</p>';
-  let t, sched, roster;
-  try { [t, sched, roster] = await Promise.all([api.team(id), api.schedule(id).catch(() => null), api.roster(id).catch(() => null)]); }
-  catch (e) { if (token === renderToken) showError(e.message, () => viewTeam(id)); return; }
-  if (token !== renderToken) return;
-  const team = t.team || {};
-  const record = team.record?.items?.find(r => r.type === 'total')?.summary || team.record?.items?.[0]?.summary || '';
-  const evs = (sched?.events || []).map(e => ({ e, g: game(e) }));
-  const past = evs.filter(x => x.g.state === 'post').slice(-5).reverse();
-  const next = evs.filter(x => x.g.state !== 'post').slice(0, 5);
-  const fav = follows();
-  const on = fav.has(String(id));
-  const row = ({ g }) => {
+function winPctMap(standings) {
+  const m = {};
+  for (const c of standings?.children || []) for (const e of c.standings?.entries || []) {
+    const w = parseFloat(stat(e, 'wins')), l = parseFloat(stat(e, 'losses'));
+    let p = parseFloat(stat(e, 'winPercent', 'PCT'));
+    if (!isFinite(p) && w + l > 0) p = w / (w + l);
+    if (isFinite(p)) m[String(e.team?.id)] = { pct: p, seed: +stat(e, 'playoffSeed') || 99, rec: `${w}-${l}` };
+  }
+  return m;
+}
+const fmtPct = p => (isFinite(p) ? p.toFixed(3).replace(/^0/, '') : '—');
+function difficulty(p) {
+  if (!isFinite(p)) return { k: 'na', t: '—' };
+  if (p >= 0.6) return { k: 'hard', t: 'Hard' };
+  if (p >= 0.45) return { k: 'mid', t: 'Medium' };
+  return { k: 'easy', t: 'Easy' };
+}
+function sosLabel(p) {
+  if (!isFinite(p)) return 'Not enough data';
+  if (p >= 0.53) return 'Tough';
+  if (p >= 0.515) return 'Slightly tough';
+  if (p > 0.485) return 'Average';
+  if (p > 0.47) return 'Slightly easy';
+  return 'Easy';
+}
+function teamGames(sched, id, wp) {
+  return (sched?.events || []).map(e => {
+    const g = game(e);
     const me = String(g.home.team?.id) === String(id) ? g.home : g.away;
     const opp = me === g.home ? g.away : g.home;
-    const res = g.state === 'post' ? (me.winner ? '<span class="res w">W</span>' : '<span class="res l">L</span>') : '';
-    return `<a class="g" href="#game-${esc(g.id)}"><div class="st">${esc(shortDateFmt.format(g.date))}</div>
-      <div class="t">${teamLogo(opp.team)}<span class="nm">${me === g.home ? 'vs' : '@'} ${esc(opp.team?.shortDisplayName || opp.team?.displayName)}</span></div>
-      <div class="sc score" style="display:block">${g.state === 'post' ? `${res} ${esc(scoreOf(me.score))}–${esc(scoreOf(opp.score))}` : `<span class="muted small" style="font-family:Barlow">${esc(timeFmt.format(g.date))}</span>`}</div></a>`;
-  };
+    const ms = parseFloat(scoreOf(me.score)), os = parseFloat(scoreOf(opp.score));
+    return { g, me, opp, home: me === g.home, done: g.state === 'post', win: me.winner === true || (isFinite(ms) && isFinite(os) && ms > os),
+      ms, os, oppPct: wp[String(opp.team?.id)]?.pct, oppSeed: wp[String(opp.team?.id)]?.seed };
+  }).sort((a, b) => a.g.date - b.g.date);
+}
+const avg = xs => { const v = xs.filter(x => isFinite(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN; };
+function backToBacks(gs) {
+  let n = 0;
+  for (let i = 1; i < gs.length; i++) if ((gs[i].g.date - gs[i - 1].g.date) / 36e5 < 30) n++;
+  return n;
+}
+function schedRow(x, id) {
+  const d = difficulty(x.oppPct);
+  const res = x.done ? `<span class="res ${x.win ? 'w' : 'l'}">${x.win ? 'W' : 'L'}</span> <span class="num">${esc(scoreOf(x.me.score))}–${esc(scoreOf(x.opp.score))}</span>`
+    : `<span class="muted small">${esc(timeFmt.format(x.g.date))}</span>`;
+  return `<a class="g srow" href="#game-${esc(x.g.id)}"><div class="st">${esc(shortDateFmt.format(x.g.date))}</div>
+    <div class="t">${teamLogo(x.opp.team)}<span class="nm">${x.home ? 'vs' : '@'} ${esc(x.opp.team?.shortDisplayName || x.opp.team?.displayName)}</span>
+      <span class="rec">${fmtPct(x.oppPct)}</span></div>
+    <span class="chip ${d.k}" title="Opponent win %">${d.t}</span><div class="sc" style="display:block;font-size:1.05rem">${res}</div></a>`;
+}
+function findCategories(o, depth = 0) {
+  if (!o || typeof o !== 'object' || depth > 6) return null;
+  if (Array.isArray(o) && o.length && o.every(c => c && Array.isArray(c.stats) && c.stats.some(s => s && 'displayValue' in s))) return o;
+  for (const v of Object.values(o)) { const r = findCategories(v, depth + 1); if (r) return r; }
+  return null;
+}
+let teamTab = 'overview';
+async function viewTeam(id, tab) {
+  if (tab) teamTab = tab;
+  const token = ++renderToken;
+  $main.innerHTML = '<p class="loading">Loading team…</p>';
+  let t, sched, roster, stand, tstats;
+  try {
+    const r = await Promise.allSettled([api.team(id), api.schedule(id), api.roster(id), api.standings(), api.teamStats(id)]);
+    if (r[0].status === 'rejected') throw r[0].reason;
+    [t, sched, roster, stand, tstats] = r.map(x => x.status === 'fulfilled' ? x.value : null);
+  } catch (e) { if (token === renderToken) showError(e.message, () => viewTeam(id)); return; }
+  if (token !== renderToken) return;
+  const team = t.team || {};
+  const wp = winPctMap(stand);
+  const games = teamGames(sched, id, wp);
+  const done = games.filter(x => x.done), left = games.filter(x => !x.done);
+  const record = team.record?.items?.find(r => r.type === 'total')?.summary || team.record?.items?.[0]?.summary || (done.length ? `${done.filter(x => x.win).length}-${done.filter(x => !x.win).length}` : '');
+  const on = follows().has(String(id));
+  const tabs = [['overview', 'Overview'], ['schedule', 'Schedule'], ['stats', 'Stats'], ['roster', 'Roster']];
+
+  // schedule difficulty
+  const sosPast = avg(done.map(x => x.oppPct)), sosLeft = avg(left.map(x => x.oppPct)), sosNext = avg(left.slice(0, 10).map(x => x.oppPct));
+  const strip = left.slice(0, 10).map(x => { const d = difficulty(x.oppPct);
+    return `<a class="blk ${d.k}" href="#game-${esc(x.g.id)}" title="${esc(x.opp.team?.displayName)} (${fmtPct(x.oppPct)})"><b>${x.home ? '' : '@'}${esc(x.opp.team?.abbreviation)}</b><span>${esc(shortDateFmt.format(x.g.date))}</span></a>`; }).join('');
+  const sosCard = `<section class="card box"><h2>Schedule difficulty</h2>
+    <p class="muted small" style="margin:4px 0 12px">Based on opponents' current win %. A league-average schedule is .500.</p>
+    <div class="tiles">
+      <div class="tile"><span>Remaining games</span><b class="num">${fmtPct(sosLeft)}</b><em>${esc(sosLabel(sosLeft))} · ${left.length} games</em></div>
+      <div class="tile"><span>Next 10 games</span><b class="num">${fmtPct(sosNext)}</b><em>${esc(sosLabel(sosNext))}</em></div>
+      <div class="tile"><span>Played so far</span><b class="num">${fmtPct(sosPast)}</b><em>${esc(sosLabel(sosPast))} · ${done.length} games</em></div>
+      <div class="tile"><span>Still to come</span><b class="num sm">${left.filter(x => x.home).length} home · ${left.filter(x => !x.home).length} away</b>
+        <em>${backToBacks(left)} back-to-backs · ${left.filter(x => x.oppSeed <= 6).length} vs top-6 teams</em></div>
+    </div>
+    ${strip ? `<h2 style="margin:16px 0 8px;font-size:.9rem">Next 10</h2><div class="strip">${strip}</div>
+      <div class="legend" style="margin:8px 0 0"><span><i class="chipdot hard"></i>Hard (opponent .600+)</span><span><i class="chipdot mid"></i>Medium</span><span><i class="chipdot easy"></i>Easy (under .450)</span></div>` : ''}
+  </section>`;
+
+  // computed stats
+  const pf = avg(done.map(x => x.ms)), pa = avg(done.map(x => x.os));
+  const split = gs => `${gs.filter(x => x.win).length}-${gs.filter(x => !x.win).length}`;
+  const last10 = done.slice(-10);
+  let streak = '';
+  if (done.length) { const lastW = done[done.length - 1].win; let n = 0; for (let i = done.length - 1; i >= 0 && done[i].win === lastW; i--) n++; streak = (lastW ? 'W' : 'L') + n; }
+  const calc = done.length ? `<section class="card box"><h2>Season so far</h2><div class="tiles" style="margin-top:12px">
+      <div class="tile"><span>Points per game</span><b class="num">${pf.toFixed(1)}</b></div>
+      <div class="tile"><span>Points allowed</span><b class="num">${pa.toFixed(1)}</b></div>
+      <div class="tile"><span>Point differential</span><b class="num">${(pf - pa >= 0 ? '+' : '') + (pf - pa).toFixed(1)}</b></div>
+      <div class="tile"><span>Home / away</span><b class="num">${split(done.filter(x => x.home))} · ${split(done.filter(x => !x.home))}</b></div>
+      <div class="tile"><span>Last 10</span><b class="num">${split(last10)}</b><em>Streak ${esc(streak)}</em></div>
+      <div class="tile"><span>Vs top-6 teams</span><b class="num">${split(done.filter(x => x.oppSeed <= 6))}</b></div>
+    </div></section>` : '';
+  const cats = findCategories(tstats);
+  const espnStats = cats ? cats.slice(0, 4).map(c => `<section class="card box"><h2>${esc(c.displayName || c.name || 'Stats')}</h2><div class="scroll"><table class="tbl">
+      <thead><tr><th>Stat</th><th>Value</th><th>League rank</th></tr></thead><tbody>
+      ${c.stats.filter(x => x.displayValue != null).slice(0, 14).map(x => `<tr><td>${esc(x.displayName || x.label || x.name)}</td><td class="num">${esc(x.displayValue)}</td><td class="num">${esc(x.rankDisplayValue || (x.rank ? '#' + x.rank : '—'))}</td></tr>`).join('')}
+      </tbody></table></div></section>`).join('') : '';
+
   const players = (roster?.athletes || []).flatMap(a => a.items || [a]);
+  const views = {
+    overview: `<div class="panel">${sosCard}<div class="cols">
+        <section class="group sched"><h2>Upcoming</h2><div class="list">${left.slice(0, 5).map(x => schedRow(x, id)).join('') || '<p class="empty">No upcoming games.</p>'}</div></section>
+        <section class="group sched"><h2>Recent results</h2><div class="list">${done.slice(-5).reverse().map(x => schedRow(x, id)).join('') || '<p class="empty">No results yet.</p>'}</div></section></div></div>`,
+    schedule: (() => {
+      const months = {};
+      games.forEach(x => { const k = x.g.date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }); (months[k] ||= []).push(x); });
+      return `<div class="panel">${Object.entries(months).map(([m, gs]) => `<section class="group sched"><h2>${esc(m)} · ${gs.filter(x => x.done).length ? split(gs.filter(x => x.done)) : gs.length + ' games'}</h2>
+        <div class="list">${gs.map(x => schedRow(x, id)).join('')}</div></section>`).join('') || '<p class="empty">No schedule available.</p>'}</div>`;
+    })(),
+    stats: `<div class="panel">${calc}${espnStats || (calc ? '' : '<p class="empty">No stats yet this season.</p>')}</div>`,
+    roster: players.length ? `<section class="card box"><div class="scroll"><table class="tbl">
+      <thead><tr><th>Player</th><th>No.</th><th>Pos</th><th>Ht</th><th>Age</th></tr></thead>
+      <tbody>${players.map(p => `<tr><td><a class="pname" href="#player-${esc(p.id)}">${headshot(p)}<span>${esc(p.displayName)}${(p.injuries || []).length ? ` <small style="color:var(--live)">${esc(p.injuries[0].status || 'Injured')}</small>` : ''}</span></a></td>
+        <td class="num">${esc(p.jersey)}</td><td>${esc(p.position?.abbreviation)}</td><td>${esc(p.displayHeight)}</td><td class="num">${esc(p.age)}</td></tr>`).join('')}</tbody></table></div></section>
+      <p class="muted small">Tap a player for their stats and game log.</p>` : '<p class="empty">Roster not available.</p>',
+  };
   $main.innerHTML = `<a class="back" href="javascript:history.back()">‹ Back</a>
     <section class="card thero" style="background:${hex(team.color)}">${teamLogo(team, 'big')}
       <div><h1>${esc(team.displayName)}</h1><div class="muted">${esc(record)}${team.standingSummary ? ' · ' + esc(team.standingSummary) : ''}</div></div>
       <button class="star ${on ? 'on' : ''}" id="fav" aria-pressed="${on}" aria-label="${on ? 'Unfollow' : 'Follow'} team" title="${on ? 'Unfollow' : 'Follow'}">${STAR}</button></section>
-    <div class="cols" style="margin-top:14px">
-      <section class="group sched"><h2>Upcoming</h2><div class="list">${next.map(row).join('') || '<p class="empty">No upcoming games listed.</p>'}</div></section>
-      <section class="group sched"><h2>Recent results</h2><div class="list">${past.map(row).join('') || '<p class="empty">No results yet.</p>'}</div></section>
-    </div>
-    ${players.length ? `<section class="card box"><h2>Roster</h2><div class="scroll"><table class="tbl">
-      <thead><tr><th>Player</th><th>No.</th><th>Pos</th><th>Ht</th><th>Age</th></tr></thead>
-      <tbody>${players.map(p => `<tr><td><span class="pname">${headshot(p)}<span>${esc(p.displayName)}${(p.injuries || []).length ? ` <small style="color:var(--live)">${esc(p.injuries[0].status || 'Injured')}</small>` : ''}</span></span></td>
-        <td class="num">${esc(p.jersey)}</td><td>${esc(p.position?.abbreviation)}</td><td>${esc(p.displayHeight)}</td><td class="num">${esc(p.age)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}`;
+    <div class="subtabs" role="tablist">${tabs.map(([k, l]) => `<a class="btn ${k === teamTab ? 'on' : ''}" href="#team-${esc(id)}-${k}" role="tab" aria-selected="${k === teamTab}">${l}</a>`).join('')}</div>
+    ${views[teamTab]}`;
   document.getElementById('fav').onclick = () => { toggleFollow(id); viewTeam(id); };
+}
+
+// ------------------------------------------------------------------ player index + search
+let playerIndex = null;
+async function loadPlayerIndex() {
+  if (playerIndex) return playerIndex;
+  const saved = !DEMO && store.get('players', null);
+  if (saved && Date.now() - saved.t < 12 * 36e5) return (playerIndex = saved.list);
+  const teams = (await api.teams()).sports?.[0]?.leagues?.[0]?.teams?.map(x => x.team) || [];
+  const rosters = await Promise.allSettled(teams.map(t => api.roster(t.id)));
+  const list = [];
+  rosters.forEach((r, i) => {
+    if (r.status !== 'fulfilled') return;
+    const t = teams[i];
+    for (const p of (r.value.athletes || []).flatMap(a => a.items || [a])) {
+      list.push({ id: String(p.id), name: p.displayName, pos: p.position?.abbreviation || '', jersey: p.jersey || '',
+        teamId: String(t.id), team: t.displayName, abbr: t.abbreviation, color: t.color, head: p.headshot?.href || '',
+        ht: p.displayHeight || '', wt: p.displayWeight || '', age: p.age || '' });
+    }
+  });
+  if (!DEMO && list.length) store.set('players', { t: Date.now(), list });
+  return (playerIndex = list);
+}
+const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function rankMatch(name, q) {
+  const n = norm(name);
+  if (n === q) return 0;
+  if (n.startsWith(q)) return 1;
+  if (n.split(/[\s-]+/).some(w => w.startsWith(q))) return 2;
+  if (n.includes(q)) return 3;
+  return 9;
+}
+let searchQuery = '';
+async function viewSearch() {
+  const token = ++renderToken;
+  $main.innerHTML = `<h1>Search</h1>
+    <div class="searchbox"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input id="q" type="search" placeholder="Search players or teams" autocomplete="off" value="${esc(searchQuery)}" aria-label="Search players or teams"></div>
+    <div id="results"><p class="muted small">Type a player's or team's name. Try “Curry” or “Celtics”.</p></div>`;
+  const input = document.getElementById('q');
+  input.focus();
+  let teams = [];
+  try { teams = ((await api.teams()).sports?.[0]?.leagues?.[0]?.teams || []).map(x => x.team); } catch {}
+  let index = null;
+  const indexP = loadPlayerIndex().then(l => (index = l)).catch(() => (index = []));
+  let timer;
+  const run = async () => {
+    const q = norm(input.value.trim());
+    searchQuery = input.value;
+    const out = document.getElementById('results');
+    if (!out || token !== renderToken) return;
+    if (q.length < 2) { out.innerHTML = '<p class="muted small">Type at least 2 letters.</p>'; return; }
+    const tm = teams.map(t => ({ t, r: Math.min(rankMatch(t.displayName, q), rankMatch(t.abbreviation, q) === 0 ? 0 : 9, rankMatch(t.location, q)) }))
+      .filter(x => x.r < 9).sort((a, b) => a.r - b.r).slice(0, 5);
+    if (!index) { out.innerHTML = '<p class="loading">Loading player list…</p>'; await indexP; if (token !== renderToken) return; }
+    let pl = index.map(p => ({ p, r: rankMatch(p.name, q) })).filter(x => x.r < 9).sort((a, b) => a.r - b.r || a.p.name.localeCompare(b.p.name)).slice(0, 20).map(x => x.p);
+    if (pl.length < 5 && q.length >= 3) {  // ESPN search finds players not on a current roster
+      try {
+        const d = await api.search(input.value.trim());
+        const items = (d.items || []).concat((d.results || []).flatMap(r => r.contents || []));
+        for (const it of items) {
+          const isPlayer = it.type === 'player' || /~a:/.test(it.uid || '');
+          const nba = [it.league, it.defaultLeagueSlug, it.sport].some(v => /nba|basketball/i.test(String(v || '')));
+          const pid = it.id || (it.uid || '').match(/a:(\d+)/)?.[1];
+          if (isPlayer && nba && pid && !pl.some(p => p.id === String(pid)))
+            pl.push({ id: String(pid), name: it.displayName, team: it.subtitle || '', pos: '', head: it.image?.default || '' });
+        }
+      } catch {}
+      if (token !== renderToken) return;
+    }
+    out.innerHTML = (tm.length ? `<section class="group"><h2>Teams</h2><div class="list">${tm.map(({ t }) => `<a class="g res-row" href="#team-${esc(t.id)}">
+        ${teamLogo(t, 'mid')}<div><b>${esc(t.displayName)}</b><div class="muted small">Schedule, difficulty, stats, roster</div></div><span class="muted">›</span></a>`).join('')}</div></section>` : '')
+      + (pl.length ? `<section class="group"><h2>Players</h2><div class="list">${pl.map(p => `<a class="g res-row" href="#player-${esc(p.id)}">
+        ${headshot({ headshot: p.head })}<div><b>${esc(p.name)}</b><div class="muted small">${esc([p.pos, p.team].filter(Boolean).join(' · '))}</div></div><span class="muted">›</span></a>`).join('')}</div></section>` : '')
+      || `<p class="empty">No players or teams match “${esc(input.value)}”.</p>`;
+  };
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 180); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { const a = document.querySelector('#results a.g'); if (a) location.hash = a.getAttribute('href'); } });
+  if (searchQuery) run();
+}
+
+// ------------------------------------------------------------------ view: player
+function parseGamelog(d) {
+  const labels = d?.labels || d?.displayNames || [];
+  const meta = d?.events || {};
+  const rows = [], seen = new Set();
+  for (const st of d?.seasonTypes || []) for (const cat of st.categories || []) {
+    if (cat.type && cat.type !== 'event') continue;
+    for (const ev of cat.events || []) {
+      if (!ev.stats || seen.has(ev.eventId)) continue;
+      seen.add(ev.eventId);
+      const m = meta[ev.eventId] || {};
+      rows.push({ id: ev.eventId, date: new Date(m.gameDate || m.date), opp: m.opponent || {}, atVs: m.atVs || '',
+        result: m.gameResult || '', score: m.score || '', stats: ev.stats, type: st.displayName || '' });
+    }
+  }
+  rows.sort((a, b) => b.date - a.date);
+  return { labels, rows };
+}
+function colIdx(labels, ...names) {
+  const L = labels.map(l => String(l).toUpperCase());
+  for (const n of names) { const i = L.indexOf(n); if (i >= 0) return i; }
+  return -1;
+}
+function seasonAverages(labels, rows) {
+  const vals = i => rows.map(r => r.stats[i]);
+  const made = i => vals(i).map(v => String(v).split('-').map(Number));
+  const out = {};
+  labels.forEach((lab, i) => {
+    const L = String(lab).toUpperCase();
+    if (L.endsWith('%')) return;
+    if (vals(i).some(v => /^\d+-\d+$/.test(String(v)))) {
+      const ms = made(i); const m = ms.reduce((a, x) => a + (x[0] || 0), 0), a = ms.reduce((s, x) => s + (x[1] || 0), 0);
+      out[L] = `${(m / rows.length).toFixed(1)}-${(a / rows.length).toFixed(1)}`;
+      out[L === '3PT' ? '3P%' : L + '%'] = a ? (100 * m / a).toFixed(1) : '0.0';
+    } else {
+      const v = avg(vals(i).map(parseFloat));
+      out[L] = isFinite(v) ? v.toFixed(1) : '—';
+    }
+  });
+  return out;
+}
+let playerType = null, playerStat = 'PTS';
+async function viewPlayer(id) {
+  const token = ++renderToken;
+  $main.innerHTML = '<p class="loading">Loading player…</p>';
+  const [a, gl, cs, idx] = await Promise.allSettled([api.athlete(id), api.gamelog(id), api.athleteStats(id), loadPlayerIndex()]);
+  if (token !== renderToken) return;
+  if (gl.status === 'rejected' && a.status === 'rejected') { showError(gl.reason?.message || 'Player not found', () => viewPlayer(id)); return; }
+  const ath = a.status === 'fulfilled' ? (a.value.athlete || a.value) : {};
+  const fromIdx = (idx.value || []).find(p => p.id === String(id)) || {};
+  const name = ath.displayName || fromIdx.name || 'Player';
+  const team = ath.team || (fromIdx.teamId ? { id: fromIdx.teamId, displayName: fromIdx.team, color: fromIdx.color } : null);
+  const color = hex(team?.color || fromIdx.color);
+  const bio = [ath.position?.displayName || fromIdx.pos, ath.jersey || fromIdx.jersey ? '#' + (ath.jersey || fromIdx.jersey) : '',
+    ath.displayHeight || fromIdx.ht, ath.displayWeight || fromIdx.wt, (ath.age || fromIdx.age) ? `Age ${ath.age || fromIdx.age}` : ''].filter(Boolean);
+  const { labels, rows: allRows } = parseGamelog(gl.value);
+  const types = [...new Set(allRows.map(r => r.type).filter(Boolean))];
+  if (!types.includes(playerType)) playerType = types.find(t => /regular/i.test(t)) || types[0] || null;
+  const rows = playerType ? allRows.filter(r => r.type === playerType) : allRows;
+  const av = rows.length ? seasonAverages(labels, rows) : {};
+  const tile = (k, label) => av[k] != null ? `<div class="tile"><span>${label}</span><b class="num">${esc(av[k])}</b></div>` : '';
+  const chartStats = ['PTS', 'REB', 'AST', '3PT', 'STL', 'BLK', 'MIN'].filter(k => colIdx(labels, k) >= 0);
+  if (!chartStats.includes(playerStat)) playerStat = chartStats[0];
+
+  // career by season (if ESPN returns it in the expected shape)
+  const cat = (cs.value?.categories || []).find(c => /average/i.test(c.name || c.displayName || '')) || null;
+  const career = cat && (cat.statistics || []).length && (cat.labels || []).length ? `<section class="card box"><h2>Career by season</h2><div class="scroll"><table class="tbl">
+      <thead><tr><th>Season</th>${cat.labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr></thead>
+      <tbody>${cat.statistics.slice().reverse().map(s => `<tr><td>${esc(s.season?.displayName || s.season?.year || '')}${s.teamSlug ? ` <small class="muted">${esc(String(s.teamSlug).toUpperCase())}</small>` : ''}</td>${(s.stats || []).map(v => `<td class="num">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div></section>` : '';
+
+  const glTable = rows.length ? `<section class="card box"><h2>Game log</h2><div class="scroll"><table class="tbl">
+      <thead><tr><th>Date</th><th style="text-align:left">Opp</th><th>Result</th>${labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(r => `<tr><td><a href="#game-${esc(r.id)}">${isFinite(r.date) ? esc(shortDateFmt.format(r.date)) : ''}</a></td>
+        <td style="text-align:left"><a class="pname" style="min-width:0" href="#team-${esc(r.opp.id)}">${esc(r.atVs)} ${esc(r.opp.abbreviation || r.opp.displayName || '')}</a></td>
+        <td><a href="#game-${esc(r.id)}"><span class="res ${/^w/i.test(r.result) ? 'w' : 'l'}">${esc(r.result)}</span> <span class="num">${esc(r.score)}</span></a></td>
+        ${r.stats.map(v => `<td class="num">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="muted small" style="margin:8px 0 0">Tap a date or result to open that game's box score.</p></section>` : '<p class="empty">No games played this season yet.</p>';
+
+  $main.innerHTML = `<a class="back" href="javascript:history.back()">‹ Back</a>
+    <section class="card phero" style="--tc:${color}">
+      ${ath.headshot?.href && !DEMO ? `<img class="phead" src="${esc(ath.headshot.href)}" alt="" onerror="this.style.visibility='hidden'">` : `<span class="phead"></span>`}
+      <div><h1>${esc(name)}</h1>
+        ${team ? `<a class="pteam" href="#team-${esc(team.id)}">${esc(team.displayName)} ›</a>` : ''}
+        <div class="muted small">${esc(bio.join(' · '))}</div></div></section>
+    ${types.length > 1 ? `<div class="subtabs">${types.map(t => `<button class="btn ${t === playerType ? 'on' : ''}" data-type="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
+    ${rows.length ? `<section class="card box" style="margin-top:14px"><h2>${esc(playerType || 'Season')} averages · ${rows.length} games</h2>
+      <div class="tiles big" style="margin-top:12px">${tile('PTS', 'Points')}${tile('REB', 'Rebounds')}${tile('AST', 'Assists')}${tile('FG%', 'Field goal %')}
+        ${tile('3P%', '3-point %')}${tile('FT%', 'Free throw %')}${tile('STL', 'Steals')}${tile('BLK', 'Blocks')}${tile('TO', 'Turnovers')}${tile('MIN', 'Minutes')}</div></section>
+    <section class="card box"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2>Game by game</h2>
+      <div class="filters" style="margin:0">${chartStats.map(k => `<button class="btn ${k === playerStat ? 'on' : ''}" data-stat="${k}">${k === '3PT' ? '3PM' : k}</button>`).join('')}</div></div>
+      <svg id="pchart" class="pchart" role="img" aria-label="${esc(playerStat)} in each game"></svg></section>` : ''}
+    ${glTable}${career}`;
+  $main.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { playerType = b.dataset.type; viewPlayer(id); });
+  $main.querySelectorAll('[data-stat]').forEach(b => b.onclick = () => { playerStat = b.dataset.stat; viewPlayer(id); });
+  const svg = document.getElementById('pchart');
+  if (svg && rows.length) {
+    const i = colIdx(labels, playerStat);
+    const chrono = rows.slice().reverse();
+    const vals = chrono.map(r => parseFloat(String(r.stats[i]).split('-')[0]) || 0);
+    const mean = avg(vals);
+    const draw = () => {
+      const W = svg.clientWidth || 600, H = 200, top = 18, bot = 22;
+      const max = Math.max(1, ...vals) * 1.1;
+      const bw = W / vals.length;
+      const y = v => top + (1 - v / max) * (H - top - bot);
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      svg.innerHTML = vals.map((v, k) => `<a href="#game-${esc(chrono[k].id)}"><rect x="${(k * bw + bw * 0.15).toFixed(1)}" y="${y(v).toFixed(1)}" width="${Math.max(1, bw * 0.7).toFixed(1)}" height="${(H - bot - y(v)).toFixed(1)}" rx="2" fill="${color}">
+          <title>${esc(isFinite(chrono[k].date) ? shortDateFmt.format(chrono[k].date) : '')} ${esc(chrono[k].atVs)} ${esc(chrono[k].opp.abbreviation || '')}: ${v} ${esc(playerStat)}</title></rect></a>`).join('')
+        + `<line x1="0" x2="${W}" y1="${y(mean)}" y2="${y(mean)}" stroke="currentColor" stroke-dasharray="4 4" opacity=".6"/>
+           <text x="${W - 4}" y="${y(mean) - 5}" text-anchor="end" font-size="12" fill="currentColor">avg ${mean.toFixed(1)}</text>
+           <text x="0" y="${H - 6}" font-size="11" fill="currentColor" opacity=".6">${esc(isFinite(chrono[0].date) ? shortDateFmt.format(chrono[0].date) : '')}</text>
+           <text x="${W}" y="${H - 6}" text-anchor="end" font-size="11" fill="currentColor" opacity=".6">${esc(isFinite(chrono[chrono.length - 1].date) ? shortDateFmt.format(chrono[chrono.length - 1].date) : '')}</text>`;
+    };
+    draw();
+    const chartObserver = new ResizeObserver(draw);
+    chartObserver.observe(svg);
+  }
 }
 
 // ------------------------------------------------------------------ view: news

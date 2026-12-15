@@ -18,7 +18,14 @@ A fast, mobile-first NBA app: live scores, box scores, play-by-play, win probabi
   - *Play-by-play:* filter by quarter or scoring plays only
   - *Team stats:* every team stat as a head-to-head bar
 - **Standings:** East and West with seeds, playoff (1–6) and play-in (7–10) markers, GB, last 10, streak
-- **Team pages:** record, upcoming games, recent results with W/L, roster with injuries
+- **Search** players and teams (top-right search button). Uses all 30 current rosters, plus ESPN search for players not on a roster.
+- **Player pages:** season averages (points, rebounds, assists, FG%/3P%/FT%, steals, blocks, turnovers, minutes), a game-by-game chart (PTS/REB/AST/3PM…), the full game log linked to each box score, regular season vs playoffs, and career averages by season
+- **Team pages** with tabs:
+  - *Overview:* schedule difficulty and the next 10 games rated Hard / Medium / Easy, upcoming games and recent results
+  - *Schedule:* every game by month, each with the opponent's win % and a difficulty label
+  - *Stats:* points for/against, differential, home/away, last 10, streak, record vs top-6 teams, plus ESPN team stats with league ranks
+  - *Roster:* linked to player pages
+- **Schedule difficulty** = average current win % of opponents (remaining, next 10, played so far), with home/away split, back-to-backs and games vs top-6 teams
 - **Following:** star your teams; their games are pinned to the top. Saved in your browser.
 - **News** from ESPN.
 - Light and dark mode follow the device setting.

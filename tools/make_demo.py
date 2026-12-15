@@ -251,20 +251,25 @@ for t in TEAMS:
         "record": {"items": [{"type": "total", "summary": f"{rng.randint(8, 22)}-{rng.randint(6, 20)}"}]},
         "standingSummary": f"{rng.randint(1, 15)}th in {'Eastern' if t[5] == 'E' else 'Western'} Conference".replace("1th", "1st").replace("2th", "2nd").replace("3th", "3rd").replace("11st", "11th").replace("12nd", "12th").replace("13rd", "13th")}}))
     evs = []
-    for k in range(10):
-        opp = rng.choice([x[0] for x in TEAMS if x[0] != tid])
-        home = k % 2 == 0
-        date = (datetime(2025, 12, 25, tzinfo=timezone.utc) + timedelta(days=(k - 5) * 2, hours=1)).isoformat().replace("+00:00", "Z")
-        done = k < 5
+    opps = [x[0] for x in TEAMS if x[0] != tid]
+    start = datetime(2025, 10, 22, 0, 30, tzinfo=timezone.utc)
+    day = 0
+    for k in range(82):
+        day += rng.choice([1, 2, 2, 2, 3])          # some back-to-backs
+        opp = opps[(k * 7 + tid) % len(opps)]
+        home = rng.random() < 0.5
+        date = (start + timedelta(days=day)).isoformat().replace("+00:00", "Z")
+        done = k < 30
         ms, os_ = rng.randint(95, 130), rng.randint(95, 130)
+        if ms == os_: ms += 2
         def comp_(i, ha, sc, win):
             c = {"id": str(i), "homeAway": ha, "team": team_obj(i)}
             if done:
                 c["score"] = {"value": float(sc), "displayValue": str(sc)}; c["winner"] = win
             return c
-        evs.append({"id": str(401700000 + tid * 20 + k), "date": date, "competitions": [{"date": date,
+        evs.append({"id": str(401700000 + tid * 100 + k), "date": date, "competitions": [{"date": date,
                     "status": {"type": {"state": "post" if done else "pre", "completed": done, "shortDetail": "Final" if done else ""}},
-                    "competitors": [comp_(tid, "home" if home else "away", ms, ms > os_), comp_(opp, "away" if home else "home", os_, os_ >= ms)]}]})
+                    "competitors": [comp_(tid, "home" if home else "away", ms, ms > os_), comp_(opp, "away" if home else "home", os_, os_ > ms)]}]})
     (OUT / f"schedule_{tid}.json").write_text(json.dumps({"events": evs}))
     (OUT / f"roster_{tid}.json").write_text(json.dumps({"athletes": roster(tid)}))
 
@@ -276,4 +281,41 @@ for t in TEAMS:
         ("Sample headline: Trade deadline primer", "Demo article. Tap a real article to open it on ESPN."),
         ("Sample headline: Injury report roundup", "Demo article used to show the layout of the news page."),
     ], 1)]}))
+# player game log (ESPN gamelog shape) used for every player in demo mode
+GL_LABELS = ["MIN", "FG", "FG%", "3PT", "3P%", "FT", "FT%", "REB", "AST", "BLK", "STL", "PF", "TO", "PTS"]
+gl_events, gl_rows = {}, []
+for k in range(28):
+    eid = str(401750000 + k)
+    opp = TEAMS[(k * 5) % 30]
+    fgm, fga = rng.randint(5, 13), 0; fga = fgm + rng.randint(4, 10)
+    tpm = rng.randint(0, 6); tpa = tpm + rng.randint(1, 6); tpm = min(tpm, fgm)
+    ftm = rng.randint(1, 9); fta = ftm + rng.randint(0, 3)
+    pts = 2 * (fgm - tpm) + 3 * tpm + ftm
+    win = rng.random() < 0.55
+    a, b = rng.randint(100, 128), rng.randint(95, 122)
+    hi, lo = max(a, b), min(a, b)
+    gl_events[eid] = {"id": eid, "gameDate": (datetime(2025, 10, 23, 0, 30, tzinfo=timezone.utc) + timedelta(days=2 * k)).isoformat().replace("+00:00", "Z"),
+                      "atVs": "vs" if k % 2 else "@", "opponent": {"id": str(opp[0]), "abbreviation": opp[1], "displayName": f"{opp[2]} {opp[3]}"},
+                      "gameResult": "W" if win else "L", "score": f"{hi}-{lo}" if win else f"{lo}-{hi}"}
+    gl_rows.append({"eventId": eid, "stats": [str(rng.randint(28, 38)), f"{fgm}-{fga}", f"{100 * fgm / fga:.1f}", f"{tpm}-{tpa}",
+                    f"{100 * tpm / tpa:.1f}", f"{ftm}-{fta}", f"{100 * ftm / max(fta, 1):.1f}", str(rng.randint(2, 11)),
+                    str(rng.randint(1, 10)), str(rng.randint(0, 2)), str(rng.randint(0, 3)), str(rng.randint(0, 4)), str(rng.randint(0, 5)), str(pts)]})
+(OUT / "gamelog.json").write_text(json.dumps({"labels": GL_LABELS, "events": gl_events, "seasonTypes": [
+    {"displayName": "2025-26 Regular Season", "categories": [{"type": "event", "displayName": "season", "events": gl_rows[::-1]}]}]}))
+(OUT / "athlete_stats.json").write_text(json.dumps({"categories": [{"name": "averages", "displayName": "Averages",
+    "labels": ["GP", "MIN", "PTS", "REB", "AST", "FG%", "3P%", "FT%"],
+    "statistics": [{"season": {"year": y, "displayName": f"{y - 1}-{str(y)[2:]}"}, "teamSlug": "sample",
+                    "stats": [str(rng.randint(55, 80)), f"{rng.uniform(26, 36):.1f}", f"{rng.uniform(12, 27):.1f}", f"{rng.uniform(3, 9):.1f}",
+                              f"{rng.uniform(2, 8):.1f}", f"{rng.uniform(43, 52):.1f}", f"{rng.uniform(32, 40):.1f}", f"{rng.uniform(75, 90):.1f}"]}
+                   for y in range(2021, 2026)]}]}))
+(OUT / "team_stats.json").write_text(json.dumps({"results": {"stats": {"categories": [
+    {"name": "offensive", "displayName": "Offense", "stats": [
+        {"name": "avgPoints", "displayName": "Points per game", "displayValue": "116.2", "rankDisplayValue": "8th"},
+        {"name": "fieldGoalPct", "displayName": "Field goal %", "displayValue": "47.9", "rankDisplayValue": "6th"},
+        {"name": "threePointPct", "displayName": "3-point %", "displayValue": "36.8", "rankDisplayValue": "11th"},
+        {"name": "avgAssists", "displayName": "Assists per game", "displayValue": "27.4", "rankDisplayValue": "5th"}]},
+    {"name": "defensive", "displayName": "Defense", "stats": [
+        {"name": "avgDefensiveRebounds", "displayName": "Defensive rebounds", "displayValue": "33.9", "rankDisplayValue": "14th"},
+        {"name": "avgSteals", "displayName": "Steals per game", "displayValue": "8.1", "rankDisplayValue": "9th"},
+        {"name": "avgBlocks", "displayName": "Blocks per game", "displayValue": "5.6", "rankDisplayValue": "7th"}]}]}}}))
 print("demo files:", len(list(OUT.glob("*.json"))))
