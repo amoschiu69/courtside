@@ -623,12 +623,32 @@ async function viewTeam(id, tab) {
 }
 
 // ------------------------------------------------------------------ player index + search
+// Built-in list so team search works even if ESPN's team list doesn't load.
+const NBA_TEAMS = [[1,'ATL','Atlanta','Hawks','c8102e'],[2,'BOS','Boston','Celtics','008348'],[3,'NO','New Orleans','Pelicans','0a2240'],
+  [4,'CHI','Chicago','Bulls','ce1141'],[5,'CLE','Cleveland','Cavaliers','860038'],[6,'DAL','Dallas','Mavericks','0064b1'],
+  [7,'DEN','Denver','Nuggets','0e2240'],[8,'DET','Detroit','Pistons','1d428a'],[9,'GS','Golden State','Warriors','1d428a'],
+  [10,'HOU','Houston','Rockets','ce1141'],[11,'IND','Indiana','Pacers','002d62'],[12,'LAC','LA','Clippers','c8102e'],
+  [13,'LAL','Los Angeles','Lakers','552583'],[14,'MIA','Miami','Heat','98002e'],[15,'MIL','Milwaukee','Bucks','00471b'],
+  [16,'MIN','Minnesota','Timberwolves','0c2340'],[17,'BKN','Brooklyn','Nets','000000'],[18,'NY','New York','Knicks','1d428a'],
+  [19,'ORL','Orlando','Magic','0077c0'],[20,'PHI','Philadelphia','76ers','1d428a'],[21,'PHX','Phoenix','Suns','29127a'],
+  [22,'POR','Portland','Trail Blazers','e03a3e'],[23,'SAC','Sacramento','Kings','5a2d81'],[24,'SA','San Antonio','Spurs','c4ced4'],
+  [25,'OKC','Oklahoma City','Thunder','007ac1'],[26,'UTAH','Utah','Jazz','002b5c'],[27,'WSH','Washington','Wizards','002b5c'],
+  [28,'TOR','Toronto','Raptors','ce1141'],[29,'MEM','Memphis','Grizzlies','5d76a9'],[30,'CHA','Charlotte','Hornets','1d1160']]
+  .map(([id, abbreviation, location, name, color]) => ({ id: String(id), abbreviation, location, name, shortDisplayName: name,
+    displayName: `${location} ${name}`, color, logo: `https://a.espncdn.com/i/teamlogos/nba/500/${abbreviation.toLowerCase()}.png` }));
+async function allTeams() {
+  try {
+    const list = ((await api.teams()).sports?.[0]?.leagues?.[0]?.teams || []).map(x => x.team).filter(t => t?.id);
+    if (list.length >= 30) return list;
+  } catch {}
+  return NBA_TEAMS;
+}
 let playerIndex = null;
 async function loadPlayerIndex() {
   if (playerIndex) return playerIndex;
   const saved = !DEMO && store.get('players', null);
   if (saved && Date.now() - saved.t < 12 * 36e5) return (playerIndex = saved.list);
-  const teams = (await api.teams()).sports?.[0]?.leagues?.[0]?.teams?.map(x => x.team) || [];
+  const teams = await allTeams();
   const rosters = await Promise.allSettled(teams.map(t => api.roster(t.id)));
   const list = [];
   rosters.forEach((r, i) => {
@@ -640,16 +660,20 @@ async function loadPlayerIndex() {
         ht: p.displayHeight || '', wt: p.displayWeight || '', age: p.age || '' });
     }
   });
-  if (!DEMO && list.length) store.set('players', { t: Date.now(), list });
+  if (!list.length) throw new Error(`couldn't load team rosters (${rosters.find(r => r.status === 'rejected')?.reason?.message || 'no data'})`);
+  if (!DEMO) store.set('players', { t: Date.now(), list });
   return (playerIndex = list);
 }
 const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function rankMatch(name, q) {
   const n = norm(name);
+  if (!n) return 9;
   if (n === q) return 0;
   if (n.startsWith(q)) return 1;
-  if (n.split(/[\s-]+/).some(w => w.startsWith(q))) return 2;
-  if (n.includes(q)) return 3;
+  const words = n.split(/[\s.'-]+/).filter(Boolean);
+  const qs = q.split(/\s+/).filter(Boolean);
+  if (qs.every(x => words.some(w => w.startsWith(x)))) return 2;
+  if (n.replace(/[\s.'-]/g, '').includes(q.replace(/[\s.'-]/g, ''))) return 3;
   return 9;
 }
 let searchQuery = '';
@@ -661,10 +685,9 @@ async function viewSearch() {
     <div id="results"><p class="muted small">Type a player's or team's name. Try “Curry” or “Celtics”.</p></div>`;
   const input = document.getElementById('q');
   input.focus();
-  let teams = [];
-  try { teams = ((await api.teams()).sports?.[0]?.leagues?.[0]?.teams || []).map(x => x.team); } catch {}
-  let index = null;
-  const indexP = loadPlayerIndex().then(l => (index = l)).catch(() => (index = []));
+  const teams = await allTeams();
+  let index = null, indexErr = null;
+  const indexP = loadPlayerIndex().then(l => (index = l)).catch(e => { index = []; indexErr = e; });
   let timer;
   const run = async () => {
     const q = norm(input.value.trim());
@@ -672,7 +695,8 @@ async function viewSearch() {
     const out = document.getElementById('results');
     if (!out || token !== renderToken) return;
     if (q.length < 2) { out.innerHTML = '<p class="muted small">Type at least 2 letters.</p>'; return; }
-    const tm = teams.map(t => ({ t, r: Math.min(rankMatch(t.displayName, q), rankMatch(t.abbreviation, q) === 0 ? 0 : 9, rankMatch(t.location, q)) }))
+    const tm = teams.map(t => ({ t, r: Math.min(rankMatch(t.displayName, q), rankMatch(t.abbreviation, q) === 0 ? 0 : 9,
+        rankMatch(t.location, q), rankMatch(t.name || t.shortDisplayName, q)) }))
       .filter(x => x.r < 9).sort((a, b) => a.r - b.r).slice(0, 5);
     if (!index) { out.innerHTML = '<p class="loading">Loading player list…</p>'; await indexP; if (token !== renderToken) return; }
     let pl = index.map(p => ({ p, r: rankMatch(p.name, q) })).filter(x => x.r < 9).sort((a, b) => a.r - b.r || a.p.name.localeCompare(b.p.name)).slice(0, 20).map(x => x.p);
@@ -695,6 +719,9 @@ async function viewSearch() {
       + (pl.length ? `<section class="group"><h2>Players</h2><div class="list">${pl.map(p => `<a class="g res-row" href="#player-${esc(p.id)}">
         ${headshot({ headshot: p.head })}<div><b>${esc(p.name)}</b><div class="muted small">${esc([p.pos, p.team].filter(Boolean).join(' · '))}</div></div><span class="muted">›</span></a>`).join('')}</div></section>` : '')
       || `<p class="empty">No players or teams match “${esc(input.value)}”.</p>`;
+    if (indexErr) out.insertAdjacentHTML('beforeend', `<div class="err" style="margin-top:12px"><p><b>Player search isn't available right now.</b><br>
+      <span class="muted small">The player list ${esc(indexErr.message)}.</span></p><button class="btn" id="retry-idx">Try again</button></div>`);
+    document.getElementById('retry-idx')?.addEventListener('click', () => { playerIndex = null; viewSearch(); });
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 180); });
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { const a = document.querySelector('#results a.g'); if (a) location.hash = a.getAttribute('href'); } });
@@ -843,11 +870,8 @@ async function viewNews() {
 async function viewFollowing() {
   const token = ++renderToken;
   $main.innerHTML = '<h1>Following</h1><p class="loading">Loading teams…</p>';
-  let d;
-  try { d = await api.teams(); }
-  catch (e) { if (token === renderToken) showError(e.message, viewFollowing); return; }
+  const teams = (await allTeams()).slice().sort((a, b) => a.displayName.localeCompare(b.displayName));
   if (token !== renderToken) return;
-  const teams = (d.sports?.[0]?.leagues?.[0]?.teams || []).map(x => x.team).sort((a, b) => a.displayName.localeCompare(b.displayName));
   const draw = () => {
     const fav = follows();
     $main.innerHTML = `<h1>Following</h1>
