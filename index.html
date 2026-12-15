@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Courtside · NBA scores</title>
+<meta name="description" content="Live NBA scores, box scores, play-by-play, standings and team pages.">
+<meta name="theme-color" content="#0e1424">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1424'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%23ff6a13'/%3E%3Cpath d='M7 16h18M16 7v18' stroke='%230e1424' stroke-width='1.6'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="#">
+      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#ff6a13"/><circle cx="16" cy="16" r="9" fill="none" stroke="#0e1424" stroke-width="2"/><path d="M7 16h18M16 7v18M10 9.5c3 3 3 10 0 13M22 9.5c-3 3-3 10 0 13" fill="none" stroke="#0e1424" stroke-width="1.6"/></svg>
+      <span>Courtside</span>
+    </a>
+    <nav class="tabs-top" aria-label="Main">
+      <a href="#" data-nav="games">Games</a>
+      <a href="#standings" data-nav="standings">Standings</a>
+      <a href="#news" data-nav="news">News</a>
+      <a href="#following" data-nav="following">Following</a>
+    </nav>
+  </div>
+</header>
+
+<div id="demo-banner" class="demo-banner" hidden>Demo mode: sample data, not real games. <a href="./">Switch to live data</a></div>
+
+<main id="main" class="wrap" aria-live="polite">
+  <p class="loading">Loading…</p>
+</main>
+
+<nav class="bottom-nav" aria-label="Main">
+  <a href="#" data-nav="games"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5v17"/></svg>Games</a>
+  <a href="#standings" data-nav="standings"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Standings</a>
+  <a href="#news" data-nav="news"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 13h8M8 16h5"/></svg>News</a>
+  <a href="#following" data-nav="following"><svg viewBox="0 0 24 24"><path d="M12 4l2.4 5 5.4.7-4 3.8 1 5.4L12 16.3 7.2 18.9l1-5.4-4-3.8 5.4-.7z"/></svg>Following</a>
+</nav>
+
+<footer class="foot wrap">
+  Courtside is an independent fan project. Data from ESPN's public endpoints; not affiliated with the NBA or ESPN.
+  Times shown in your local time zone.
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

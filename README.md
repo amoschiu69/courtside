@@ -1,0 +1,40 @@
+# 🏀 Courtside: NBA scores, FotMob-style
+
+A fast, mobile-first NBA app: live scores, box scores, play-by-play, win probability, standings, team pages, news and followed teams. Plain HTML/CSS/JavaScript, no build step, hosted free on GitHub Pages.
+
+**Live site:** https://amoschiu69.github.io/courtside/ · **Demo with sample data:** https://amoschiu69.github.io/courtside/?demo=1
+
+| Games | Game page (phone) | Box score |
+|---|---|---|
+| ![](screenshots/games.png) | ![](screenshots/phone-game.png) | ![](screenshots/box-score.png) |
+
+*(Screenshots use demo mode's made-up sample data.)*
+
+## Features
+- **Games by day:** date strip in *your* time zone (ESPN groups games by US Eastern date; the app merges and re-splits them so an Australian visitor sees Sunday-night US games on Monday). Live games pulse and refresh every 20 seconds.
+- **Game page:** score, quarter-by-quarter line score, venue/TV/attendance, then tabs:
+  - *Summary:* game leaders, win-probability chart, key team stats, latest plays (pre-game: preview and injuries)
+  - *Box score:* both teams, sortable by any column, starters marked, DNP reasons
+  - *Play-by-play:* filter by quarter or scoring plays only
+  - *Team stats:* every team stat as a head-to-head bar
+- **Standings:** East and West with seeds, playoff (1–6) and play-in (7–10) markers, GB, last 10, streak
+- **Team pages:** record, upcoming games, recent results with W/L, roster with injuries
+- **Following:** star your teams; their games are pinned to the top. Saved in your browser.
+- **News** from ESPN.
+- Light and dark mode follow the device setting.
+
+## How it works
+- `index.html`: page shell and navigation (top tabs on desktop, bottom bar on phones)
+- `style.css`: all styling
+- `app.js`: data fetching, a small hash router (`#game-ID`, `#team-ID`, `#standings`…) and the views
+- `demo/`: sample data in ESPN's JSON format (made by `tools/make_demo.py`), used with `?demo=1`
+
+Data comes from ESPN's public JSON endpoints (`site.api.espn.com`), fetched directly in the visitor's browser, so no server is needed. These endpoints are unofficial and undocumented, so they could change; the app shows a friendly error with a retry button if a request fails.
+
+## Run locally
+```bash
+python3 -m http.server 8000
+# open http://localhost:8000  (or http://localhost:8000/?demo=1)
+```
+
+Independent fan project. Not affiliated with the NBA or ESPN. Team names and logos belong to their owners.
