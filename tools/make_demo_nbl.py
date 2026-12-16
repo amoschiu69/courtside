@@ -236,8 +236,10 @@ def conf(code, name):
         ] + score_stats(t[0], w)})
     return {"name": name, "abbreviation": code, "standings": {"entries": entries}}
 
-(OUT / "standings.json").write_text(json.dumps({"seasons": [{"displayName": "2026-27"}],
-                                                "children": [conf("N", "NBL")]}))
+# ESPN's real NBL standings have no conference groups: the table is at the top level
+_c = conf("N", "NBL")
+(OUT / "standings.json").write_text(json.dumps({"id": "1", "name": "National Basketball League", "abbreviation": "NBL",
+                                                "standings": {"name": "overall", "seasonDisplayName": "2026-27", "entries": _c["standings"]["entries"]}}))
 (OUT / "teams.json").write_text(json.dumps({"sports": [{"leagues": [{"teams": [{"team": team_obj(t[0])} for t in TEAMS]}]}]}))
 
 # per-team pages

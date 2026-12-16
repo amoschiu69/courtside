@@ -507,7 +507,7 @@ function standGroups(d) {
     if ((n?.standings?.entries || []).length) out.push({ name: n.name || n.abbreviation || '', entries: n.standings.entries });
     (n?.children || []).forEach(walk);
   };
-  (d?.children || []).forEach(walk);
+  walk(d);  // single-table leagues like the NBL put the entries at the top level, with no children
   return out;
 }
 const allEntries = d => standGroups(d).flatMap(g => g.entries);
@@ -520,9 +520,11 @@ async function viewStandings() {
   if (token !== renderToken) return;
   const fav = follows();
   const groups = standGroups(d);
-  const season = d.seasons?.[0]?.displayName || '';
+  const season = d.seasons?.[0]?.displayName || d.standings?.seasonDisplayName || d.children?.[0]?.standings?.seasonDisplayName || '';
   const cols = NFL
     ? [['W', 'wins'], ['L', 'losses'], ['T', 'ties'], ['PCT', 'winPercent', 'PCT'], ['PF', 'pointsFor', 'PF'], ['PA', 'pointsAgainst', 'PA'], ['DIFF', 'differential', 'DIFF'], ['Strk', 'streak', 'STRK']]
+    : LG.key === 'nbl'
+    ? [['W', 'wins'], ['L', 'losses'], ['PCT', 'winPercent', 'PCT'], ['GB', 'gamesBehind', 'GB'], ['PPG', 'avgPointsFor', 'PPG'], ['OPP', 'avgPointsAgainst', 'OPP PPG'], ['DIFF', 'differential', 'DIFF'], ['Strk', 'streak', 'STRK']]
     : [['W', 'wins'], ['L', 'losses'], ['PCT', 'winPercent', 'PCT'], ['GB', 'gamesBehind', 'GB'], ['L10', 'Last Ten Games', 'lasttengames', 'L10'], ['Strk', 'streak', 'STRK']];
   const seedCls = n => n <= LG.seeds ? 'po' : LG.playIn && n <= LG.playIn ? 'pi' : '';
   $main.innerHTML = `<h1>Standings</h1>${season ? `<p class="muted" style="margin-top:-8px">${esc(season)} regular season</p>` : ''}
