@@ -669,15 +669,22 @@ function sosLabel(p) {
   if (p > 0.47) return 'Slightly easy';
   return 'Easy';
 }
+const isPreseason = e => { const t = e.seasonType || e.competitions?.[0]?.seasonType || {}; return t.type == 1 || /^pre/i.test(t.abbreviation || t.name || ''); };
 function teamGames(sched, id, wp) {
-  return (sched?.events || []).map(e => {
+  let evs = sched?.events || [];
+  // Leave out preseason games (ESPN's NBL schedule mixes them in) unless that's all there is.
+  if (evs.some(e => !isPreseason(e))) evs = evs.filter(e => !isPreseason(e));
+  return evs.map(e => {
     const g = game(e);
     const me = String(g.home.team?.id) === String(id) ? g.home : g.away;
     const opp = me === g.home ? g.away : g.home;
     const ms = parseFloat(scoreOf(me.score)), os = parseFloat(scoreOf(opp.score));
     return { g, me, opp, home: me === g.home, done: g.state === 'post', win: me.winner === true || (isFinite(ms) && isFinite(os) && ms > os),
       ms, os, oppPct: wp[String(opp.team?.id)]?.pct, oppSeed: wp[String(opp.team?.id)]?.seed };
-  }).sort((a, b) => a.g.date - b.g.date);
+  })
+  // A game that started over 8 hours ago but never got a final score (postponed, or ESPN never updated it) is not upcoming.
+    .filter(x => DEMO || x.done || !(x.g.date < Date.now() - 8 * 36e5))
+    .sort((a, b) => a.g.date - b.g.date);
 }
 const avg = xs => { const v = xs.filter(x => isFinite(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN; };
 function backToBacks(gs) {
@@ -815,12 +822,18 @@ const NFL_TEAMS = [[1,'ATL','Atlanta','Falcons','a71930'],[2,'BUF','Buffalo','Bi
   [33,'BAL','Baltimore','Ravens','241773'],[34,'HOU','Houston','Texans','03202f']]
   .map(([id, abbreviation, location, name, color]) => ({ id: String(id), abbreviation, location, name, shortDisplayName: name,
     displayName: `${location} ${name}`, color, logo: `https://a.espncdn.com/i/teamlogos/nfl/500/${abbreviation.toLowerCase()}.png` }));
+const NBL_TEAMS = [['1','ADL','Adelaide','36ers','ed302e'],['2','BRI','Brisbane','Bullets','1f4fa2'],['3','CNS','Cairns','Taipans','f69138'],
+  ['4','HWK','Illawarra','Hawks','ce202f'],['5','MEL','Melbourne','United','4370b7'],['6','NZL','New Zealand','Breakers','e33c95'],
+  ['7','PER','Perth','Wildcats','ec1c23'],['8','PNX','South East Melbourne','Phoenix','69bf29'],['9','SYD','Sydney','Kings','552583'],
+  ['10','TAS','Tasmania','JackJumpers','008b45']]
+  .map(([id, abbreviation, location, name, color]) => ({ id, abbreviation, location, name, shortDisplayName: name,
+    displayName: `${location} ${name}`, color, logo: `https://a.espncdn.com/i/teamlogos/nbl/500/${abbreviation.toLowerCase()}.png` }));
 async function allTeams() {
   try {
     const list = ((await api.teams()).sports?.[0]?.leagues?.[0]?.teams || []).map(x => x.team).filter(t => t?.id);
     if (list.length >= LG.teams) return list;
   } catch {}
-  return NFL ? NFL_TEAMS : LG.key === 'nba' ? NBA_TEAMS : [];
+  return NFL ? NFL_TEAMS : LG.key === 'nbl' ? NBL_TEAMS : NBA_TEAMS;
 }
 let playerIndex = null;
 async function loadPlayerIndex() {
