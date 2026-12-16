@@ -1,6 +1,6 @@
-/* Courtside — NBA and NFL scores app. Plain JavaScript, no build step.
+/* Courtside — NBA, NFL and NBL scores app. Plain JavaScript, no build step.
  * Data: ESPN's public JSON endpoints, fetched in the browser.
- * Add ?demo=1 to the URL to use the sample data in /demo instead, and ?league=nfl for the NFL.
+ * Add ?demo=1 to the URL to use the sample data in /demo instead, and ?league=nfl or ?league=nbl to pick a league.
  */
 {
 const DEMO = new URLSearchParams(location.search).has('demo');
@@ -9,11 +9,14 @@ const LEAGUES = {
          searchRe: /nba|basketball/i, example: '“Curry” or “Celtics”' },
   nfl: { key: 'nfl', name: 'NFL', path: 'football/nfl', teams: 32, seeds: 7, playIn: 0, start: 'Kick-off', recent: 5, pace: false,
          searchRe: /^nfl$/i, example: '“Mahomes” or “Eagles”' },
+  nbl: { key: 'nbl', name: 'NBL', path: 'basketball/nbl', teams: 10, seeds: 2, playIn: 6, start: 'Tip-off', recent: 5, pace: true,
+         searchRe: /nbl/i, example: '“Kings” or “Breakers”', poLabel: 'Straight to semi-finals', piLabel: 'Play-in' },
 };
 const savedLeague = (() => { try { return localStorage.getItem('courtside.league'); } catch { return null; } })();
 const LG = LEAGUES[new URLSearchParams(location.search).get('league')] || LEAGUES[savedLeague] || LEAGUES.nba;
 try { localStorage.setItem('courtside.league', LG.key); } catch {}
 const NFL = LG.key === 'nfl';
+const lgPrefix = LG.key === 'nba' ? '' : LG.key + '/';  // NBA keeps the original demo folder and storage keys
 const SITE = `https://site.api.espn.com/apis/site/v2/sports/${LG.path}`;
 const STANDINGS = `https://site.api.espn.com/apis/v2/sports/${LG.path}/standings`;
 const ATH = `https://site.web.api.espn.com/apis/common/v3/sports/${LG.path}/athletes`;
@@ -73,7 +76,7 @@ async function getJSON(url, { maxAge = 15000 } = {}) {
   return data;
 }
 function demoPath(kind, arg = '') {
-  return `demo/${NFL ? 'nfl/' : ''}${kind}${arg ? '_' + arg : ''}.json`;
+  return `demo/${lgPrefix}${kind}${arg ? '_' + arg : ''}.json`;
 }
 const api = {
   scoreboard: d => DEMO ? getJSON(demoPath('scoreboard', d)).catch(() => ({ events: [] })) : getJSON(`${SITE}/scoreboard?dates=${d}`),
@@ -118,7 +121,7 @@ async function gamesOnLocalDay(day) {
 }
 
 // ------------------------------------------------------------------ follows (saved in this browser)
-const skey = k => 'courtside.' + (NFL ? 'nfl.' : '') + k;  // NBA keeps its original keys
+const skey = k => 'courtside.' + (LG.key === 'nba' ? '' : LG.key + '.') + k;  // NBA keeps its original keys
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(skey(k))) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(skey(k), JSON.stringify(v)); } catch {} },
@@ -536,7 +539,7 @@ async function viewStandings() {
           ${cols.map(x => `<td class="num">${esc(stat(e, ...x.slice(1)))}</td>`).join('')}</tr>`;
       }).join('')}</tbody></table></div></section>`;
   }).join('') || '<p class="empty">Standings are not available right now.</p>'}</div>
-  <div class="legend"><span><i style="background:var(--playoff)"></i>Playoff spot (1–${LG.seeds})</span>${LG.playIn ? `<span><i style="background:var(--playin)"></i>Play-in (${LG.seeds + 1}–${LG.playIn})</span>` : ''}
+  <div class="legend"><span><i style="background:var(--playoff)"></i>${LG.poLabel || 'Playoff spot'} (1–${LG.seeds})</span>${LG.playIn ? `<span><i style="background:var(--playin)"></i>${LG.piLabel || 'Play-in'} (${LG.seeds + 1}–${LG.playIn})</span>` : ''}
     ${NFL ? '<span class="muted">Number = seed in the conference</span>' : ''}</div>`;
 }
 
@@ -566,7 +569,7 @@ async function viewRanks(sortKey) {
         <td style="position:static"><a class="pname" href="#team-${esc(x.id)}">${teamLogo(x.team)}<span>${esc(x.team.shortDisplayName || x.team.name || x.team.displayName)}${fav.has(x.id) ? ' <span style="color:var(--accent)">★</span>' : ''}</span></a></td>
         ${cell(x.ppg.toFixed(1), x.ppgRank)}${cell(x.opp.toFixed(1), x.oppRank)}${cell(sign(x.net), x.netRank)}</tr>`).join('')}</tbody>
     </table></div></section>
-    <div class="legend"><span><i class="chipdot easy"></i>Top 10</span><span><i class="chipdot mid"></i>Middle</span><span><i class="chipdot hard"></i>Bottom 10</span></div>`;
+    <div class="legend"><span><i class="chipdot easy"></i>Top ${tierSize(n)}</span><span><i class="chipdot mid"></i>Middle</span><span><i class="chipdot hard"></i>Bottom ${tierSize(n)}</span></div>`;
 }
 
 // ------------------------------------------------------------------ view: team
@@ -604,7 +607,7 @@ function ranksFromStandings(standings) {
     if (!isFinite(opp) && gp > 0) opp = num(stat(e, 'pointsAgainst', 'PA')) / gp;
     if (isFinite(ppg) && isFinite(opp) && ppg > 0 && opp > 0) list.push({ id: String(e.team?.id), team: e.team || {}, ppg, opp, gp });
   }
-  return list.length >= 20 ? finishRanks(list) : null;
+  return list.length >= Math.min(20, LG.teams - 2) ? finishRanks(list) : null;
 }
 // Fallback: work it out from every team's completed games.
 async function ranksFromSchedules() {
@@ -616,7 +619,7 @@ async function ranksFromSchedules() {
     const gs = teamGames(x.value, teams[i].id, {}).filter(g => g.done && isFinite(g.ms) && isFinite(g.os));
     if (gs.length) list.push({ id: String(teams[i].id), team: teams[i], ppg: avg(gs.map(g => g.ms)), opp: avg(gs.map(g => g.os)), gp: gs.length });
   });
-  return list.length >= 20 ? finishRanks(list) : null;
+  return list.length >= Math.min(20, LG.teams - 2) ? finishRanks(list) : null;
 }
 let leagueRanksCache = null;
 async function leagueRanks(standings) {
@@ -628,10 +631,12 @@ async function leagueRanks(standings) {
   return m;
 }
 const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+const tierSize = n => Math.min(10, Math.round(n / 3));  // top/bottom 10 of 30-32 teams, top/bottom 3 of 10
 function rankTier(r, n = 30) {
   if (!isFinite(r)) return { k: 'na', t: '—' };
-  if (r <= 10) return { k: 'easy', t: 'Top 10' };
-  if (r > n - 10) return { k: 'hard', t: 'Bottom 10' };
+  const k = tierSize(n);
+  if (r <= k) return { k: 'easy', t: `Top ${k}` };
+  if (r > n - k) return { k: 'hard', t: `Bottom ${k}` };
   return { k: 'mid', t: 'Middle' };
 }
 const sign = v => (v >= 0 ? '+' : '') + v.toFixed(1);
@@ -646,7 +651,7 @@ function rankCard(me, n) {
       ${tile('Offence', me.ppgRank, me.ppg.toFixed(1), 'pts/game')}
       ${tile('Defence', me.oppRank, me.opp.toFixed(1), 'allowed')}
       ${tile('Overall (net)', me.netRank, sign(me.net), 'per game')}
-    </div><p class="small" style="margin:10px 0 0"><a href="#standings-ranks">See all 30 teams ›</a></p></section>`;
+    </div><p class="small" style="margin:10px 0 0"><a href="#standings-ranks">See all ${n} teams ›</a></p></section>`;
 }
 function difficulty(p) {
   if (!isFinite(p)) return { k: 'na', t: '—' };
@@ -813,7 +818,7 @@ async function allTeams() {
     const list = ((await api.teams()).sports?.[0]?.leagues?.[0]?.teams || []).map(x => x.team).filter(t => t?.id);
     if (list.length >= LG.teams) return list;
   } catch {}
-  return NFL ? NFL_TEAMS : NBA_TEAMS;
+  return NFL ? NFL_TEAMS : LG.key === 'nba' ? NBA_TEAMS : [];
 }
 let playerIndex = null;
 async function loadPlayerIndex() {
