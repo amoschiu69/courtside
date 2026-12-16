@@ -954,6 +954,31 @@ function parseGamelog(d) {
   rows.sort((a, b) => b.date - a.date);
   return { labels, rows };
 }
+// ESPN keeps no game logs for some leagues (the NBL). Build one from the player's team box scores instead.
+async function gamelogFromBoxScores(pid, teamId) {
+  const sched = await api.schedule(teamId);
+  const evs = (sched?.events || []).filter(e => !isPreseason(e) && e.competitions?.[0]?.status?.type?.completed);
+  const sums = await Promise.allSettled(evs.map(e => api.summary(e.id)));
+  let labels = [];
+  const rows = [];
+  sums.forEach((r, i) => {
+    if (r.status !== 'fulfilled') return;
+    const e = evs[i], g = game(e);
+    for (const p of r.value?.boxscore?.players || []) for (const st of p.statistics || []) {
+      const a = (st.athletes || []).find(x => String(x.athlete?.id) === String(pid));
+      if (!a || a.didNotPlay || !(a.stats || []).length) continue;
+      if (!labels.length) labels = st.labels || st.names || [];
+      const mine = String(g.home.team?.id) === String(p.team?.id) ? g.home : g.away;
+      const opp = mine === g.home ? g.away : g.home;
+      const ms = parseFloat(scoreOf(mine.score)), os = parseFloat(scoreOf(opp.score));
+      rows.push({ id: e.id, date: g.date, opp: opp.team || {}, atVs: mine === g.home ? 'vs' : '@',
+        result: isFinite(ms) && isFinite(os) ? (ms > os ? 'W' : 'L') : '', score: isFinite(ms) && isFinite(os) ? `${ms}-${os}` : '',
+        stats: a.stats, type: 'Regular Season' });
+    }
+  });
+  rows.sort((a, b) => b.date - a.date);
+  return { labels, rows };
+}
 function colIdx(labels, ...names) {
   const L = labels.map(l => String(l).toUpperCase());
   for (const n of names) { const i = L.indexOf(n); if (i >= 0) return i; }
@@ -998,7 +1023,13 @@ async function viewPlayer(id) {
   const color = hex(team?.color || fromIdx.color);
   const bio = [ath.position?.displayName || fromIdx.pos, ath.jersey || fromIdx.jersey ? '#' + (ath.jersey || fromIdx.jersey) : '',
     ath.displayHeight || fromIdx.ht, ath.displayWeight || fromIdx.wt, (ath.age || fromIdx.age) ? `Age ${ath.age || fromIdx.age}` : ''].filter(Boolean);
-  const { labels, rows: allRows } = parseGamelog(gl.value);
+  let { labels, rows: allRows } = parseGamelog(gl.value);
+  let fromBox = false;
+  if (!allRows.length && !NFL && team?.id) {
+    const b = await gamelogFromBoxScores(id, team.id).catch(() => null);
+    if (token !== renderToken) return;
+    if (b?.rows.length) { ({ labels, rows: allRows } = b); fromBox = true; }
+  }
   const types = [...new Set(allRows.map(r => r.type).filter(Boolean))];
   if (!types.includes(playerType)) playerType = types.find(t => /regular/i.test(t)) || types[0] || null;
   const rows = playerType ? allRows.filter(r => r.type === playerType) : allRows;
@@ -1031,7 +1062,7 @@ async function viewPlayer(id) {
         ${team ? `<a class="pteam" href="#team-${esc(team.id)}">${esc(team.displayName)} ›</a>` : ''}
         <div class="muted small">${esc(bio.join(' · '))}</div></div></section>
     ${types.length > 1 ? `<div class="subtabs">${types.map(t => `<button class="btn ${t === playerType ? 'on' : ''}" data-type="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
-    ${rows.length ? `<section class="card box" style="margin-top:14px"><h2>${esc(playerType || 'Season')} averages · ${rows.length} games</h2>
+    ${rows.length ? `<section class="card box" style="margin-top:14px"><h2>${esc(playerType || 'Season')} averages · ${rows.length} games</h2>${fromBox ? '<p class="muted small" style="margin:4px 0 0">Worked out from this season\'s box scores (ESPN has no game log for this league).</p>' : ''}
       <div class="tiles big" style="margin-top:12px">${NFL ? nflTiles(labels, tile)
         : `${tile('PTS', 'Points')}${tile('REB', 'Rebounds')}${tile('AST', 'Assists')}${tile('FG%', 'Field goal %')}
         ${tile('3P%', '3-point %')}${tile('FT%', 'Free throw %')}${tile('STL', 'Steals')}${tile('BLK', 'Blocks')}${tile('TO', 'Turnovers')}${tile('MIN', 'Minutes')}`}</div></section>
