@@ -195,6 +195,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .res { font-weight: 700; }
 .res.w { color: var(--win); }
 .res.l { color: var(--live); }
+.res.d { color: var(--ink2); }
 
 /* news */
 .news { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
@@ -284,3 +285,16 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .boxcat { font-size: .85rem; text-transform: uppercase; letter-spacing: .5px; color: var(--ink2); margin: 16px 0 6px; }
 .boxcat:first-of-type { margin-top: 8px; }
 .leaders .pl small { display: block; font-size: .72rem; line-height: 1.25; margin-top: 2px; }
+
+/* five leagues: let the switch scroll on narrow screens */
+.league-switch { overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+.league-switch::-webkit-scrollbar { display: none; }
+.league-switch button { flex: none; }
+@media (max-width: 720px) {
+  .top-in { flex-wrap: wrap; row-gap: 8px; height: auto; min-height: 58px; padding-top: 9px; padding-bottom: 9px; }
+  .top-in .top-search { margin-left: auto; }
+  .league-switch { order: 3; flex-basis: 100%; margin-left: 0; justify-content: space-between; }
+  .league-switch button { flex: 1; padding: 6px 4px; }
+}
+
+.tbl th.left { text-align: left; }

@@ -11,11 +11,16 @@ const LEAGUES = {
          searchRe: /^nfl$/i, example: '“Mahomes” or “Eagles”' },
   nbl: { key: 'nbl', name: 'NBL', path: 'basketball/nbl', teams: 10, seeds: 2, playIn: 6, start: 'Tip-off', recent: 5, pace: true,
          searchRe: /nbl/i, example: '“Kings” or “Breakers”', poLabel: 'Straight to semi-finals', piLabel: 'Play-in' },
+  epl: { key: 'epl', name: 'Premier League', short: 'EPL', path: 'soccer/eng.1', teams: 20, seeds: 4, playIn: 0, start: 'Kick-off', recent: 5,
+         pace: false, soccer: true, searchRe: /soccer|eng\.1/i, example: '“Saka” or “Arsenal”' },
+  ucl: { key: 'ucl', name: 'Champions League', short: 'UCL', path: 'soccer/uefa.champions', teams: 36, seeds: 8, playIn: 24, start: 'Kick-off',
+         recent: 5, pace: false, soccer: true, searchRe: /soccer|uefa/i, example: '“Mbappé” or “Real Madrid”' },
 };
 const savedLeague = (() => { try { return localStorage.getItem('courtside.league'); } catch { return null; } })();
 const LG = LEAGUES[new URLSearchParams(location.search).get('league')] || LEAGUES[savedLeague] || LEAGUES.nba;
 try { localStorage.setItem('courtside.league', LG.key); } catch {}
 const NFL = LG.key === 'nfl';
+const SOC = !!LG.soccer;  // football (soccer): draws, goals, match minutes, home team listed first
 const lgPrefix = LG.key === 'nba' ? '' : LG.key + '/';  // NBA keeps the original demo folder and storage keys
 const SITE = `https://site.api.espn.com/apis/site/v2/sports/${LG.path}`;
 const STANDINGS = `https://site.api.espn.com/apis/v2/sports/${LG.path}/standings`;
@@ -39,6 +44,10 @@ const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
 const longDayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 const shortDateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const hex = c => (c && /^[0-9a-f]{6}$/i.test(c) ? '#' + c : '#5d6575');
+// When both teams wear similar colours (Arsenal v Brentford are both red), use grey for the second team so bars stay readable.
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const clash = (a, b) => { const x = rgb(a), y = rgb(b); return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) < 90; };
+const pairColors = (c1, c2) => { const a = hex(c1), b = hex(c2); return [a, clash(a, b) ? '#9aa3b5' : b]; };
 const scoreOf = s => (s && typeof s === 'object' ? (s.displayValue ?? s.value) : s) ?? '';
 const logoOf = t => t?.logo || t?.logos?.[0]?.href || '';
 const STAR = '<svg viewBox="0 0 24 24"><path d="M12 4l2.4 5 5.4.7-4 3.8 1 5.4L12 16.3 7.2 18.9l1-5.4-4-3.8 5.4-.7z"/></svg>';
@@ -201,16 +210,29 @@ function gameRow(g, fav) {
   const hs = +scoreOf(g.home.score), as = +scoreOf(g.away.score);
   const homeLose = post && hs < as, awayLose = post && as < hs;
   const starred = fav.has(String(g.home.team?.id)) || fav.has(String(g.away.team?.id));
-  const perf = post ? topPerformer(g) : '';
+  const perf = SOC ? (g.state !== 'pre' ? scorers(g) : '') : post ? topPerformer(g) : '';
   const tv = g.state === 'pre' && g.tv ? `<br><span class="muted">${esc(g.tv)}</span>` : '';
   const team = (c, lose) => `<div class="t ${lose ? 'lose' : ''}">${teamLogo(c.team)}<span class="nm">${esc(c.team?.shortDisplayName || c.team?.displayName)}</span><span class="rec">${esc(rec(c))}</span></div>`;
   return `<a class="g" href="#game-${esc(g.id)}">
     <div class="st ${live ? 'live' : ''}">${live ? '<span class="dotlive"></span> ' : ''}${esc(statusText(g))}${tv}</div>
-    <div>${team(g.away, awayLose)}${team(g.home, homeLose)}</div>
-    <div class="sc score">${g.state === 'pre' ? '' : `<span class="${awayLose ? 'lose' : ''}">${esc(scoreOf(g.away.score))}</span><span class="${homeLose ? 'lose' : ''}">${esc(scoreOf(g.home.score))}</span>`}</div>
+    <div>${SOC ? team(g.home, homeLose) + team(g.away, awayLose) : team(g.away, awayLose) + team(g.home, homeLose)}</div>
+    <div class="sc score">${g.state === 'pre' ? '' : SOC
+      ? `<span class="${homeLose ? 'lose' : ''}">${esc(scoreOf(g.home.score))}</span><span class="${awayLose ? 'lose' : ''}">${esc(scoreOf(g.away.score))}</span>`
+      : `<span class="${awayLose ? 'lose' : ''}">${esc(scoreOf(g.away.score))}</span><span class="${homeLose ? 'lose' : ''}">${esc(scoreOf(g.home.score))}</span>`}</div>
     <span class="star ${starred ? 'on' : ''}" aria-label="${starred ? 'Following a team in this game' : ''}">${starred ? STAR : ''}</span>
     ${perf}
   </a>`;
+}
+// Goal scorers from the scoreboard's match events, home side first.
+function scorers(g) {
+  const goals = (g.comp.details || []).filter(d => d.scoringPlay);
+  if (!goals.length) return '';
+  const side = c => goals.filter(d => String(d.team?.id) === String(c.team?.id)).map(d => {
+    const who = d.athletesInvolved?.[0]; const nm = who?.shortName || who?.displayName || '';
+    return `${esc(nm.split(' ').slice(-1)[0] || nm)} ${esc(d.clock?.displayValue || '')}${d.penaltyKick ? ' (P)' : ''}${d.ownGoal ? ' (OG)' : ''}`;
+  }).join(', ');
+  const parts = [[g.home, side(g.home)], [g.away, side(g.away)]].filter(x => x[1]).map(([c, t]) => `${esc(c.team?.abbreviation)}: ${t}`);
+  return parts.length ? `<div class="perf">⚽ ${parts.join(' · ')}</div>` : '';
 }
 const yds = v => parseFloat(String(v || '').match(/([\d,]+)\s*YDS/i)?.[1]?.replace(/,/g, '')) || 0;
 function topPerformer(g) {
@@ -290,13 +312,15 @@ async function viewGame(id, quiet = false) {
   g.venue = s.gameInfo?.venue?.fullName || g.venue;
   const { home, away } = g;
   const tabs = [['summary', 'Summary']];
+  if (SOC && (s.rosters || []).some(r => (r.roster || []).length)) tabs.push(['lineups', 'Lineups']);
+  if (SOC && (s.commentary || []).length) tabs.push(['commentary', 'Commentary']);
   if ((s.boxscore?.players || []).length) tabs.push(['box', 'Box score']);
   if ((s.plays || []).length) tabs.push(['plays', 'Play-by-play']);
   if ((s.boxscore?.teams || []).some(t => (t.statistics || []).length)) tabs.push(['stats', 'Team stats']);
   if (!tabs.some(t => t[0] === gameTab)) gameTab = 'summary';
 
   const sc = c => g.state === 'pre' ? '' : esc(scoreOf(c.score));
-  const ls = (home.linescores || []).length ? `<div class="scroll"><table class="linescore num">
+  const ls = !SOC && (home.linescores || []).length ? `<div class="scroll"><table class="linescore num">
       <tr><th></th>${home.linescores.map((_, i) => `<th>${i < 4 ? 'Q' + (i + 1) : 'OT' + (i > 4 ? i - 3 : '')}</th>`).join('')}<th>T</th></tr>
       ${[away, home].map(c => `<tr><td>${esc(c.team?.abbreviation)}</td>${(c.linescores || []).map(q => `<td>${esc(q.displayValue ?? q.value)}</td>`).join('')}<td>${sc(c)}</td></tr>`).join('')}
     </table></div>` : '';
@@ -304,12 +328,14 @@ async function viewGame(id, quiet = false) {
   const att = s.gameInfo?.attendance ? ` · Attendance ${Number(s.gameInfo.attendance).toLocaleString()}` : '';
   $main.innerHTML = `<a class="back" href="${history.length > 1 ? 'javascript:history.back()' : '#day-' + ymd(g.date)}">‹ Back</a>
   <section class="card hero">
-    <div class="stripe" style="background:linear-gradient(90deg, ${hex(away.team?.color)} 50%, ${hex(home.team?.color)} 50%)"></div>
-    <div class="hero-in">
-      <div class="team"><a href="#team-${esc(away.team?.id)}">${teamLogo(away.team, 'big')}<span class="tn">${esc(away.team?.displayName)}</span></a><span class="muted small">${esc(rec(away))}</span></div>
-      <div><div class="bigsc score">${g.state === 'pre' ? `<span class="num" style="font-size:.5em">${esc(timeFmt.format(g.date))}</span>` : `${sc(away)}<i>–</i>${sc(home)}`}</div>
+    <div class="stripe" style="background:linear-gradient(90deg, ${(SOC ? pairColors(home.team?.color, away.team?.color) : pairColors(away.team?.color, home.team?.color)).map((c, i) => `${c} ${i ? '50%' : '50%'}`).join(', ')})"></div>
+    <div class="hero-in">${(() => {
+      const [L, R] = SOC ? [home, away] : [away, home];  // football lists the home side first
+      return `<div class="team"><a href="#team-${esc(L.team?.id)}">${teamLogo(L.team, 'big')}<span class="tn">${esc(L.team?.displayName)}</span></a><span class="muted small">${esc(rec(L))}</span></div>
+      <div><div class="bigsc score">${g.state === 'pre' ? `<span class="num" style="font-size:.5em">${esc(timeFmt.format(g.date))}</span>` : `${sc(L)}<i>–</i>${sc(R)}`}</div>
         <div class="status ${live ? 'live' : ''}">${live ? '<span class="dotlive"></span> ' : ''}${esc(g.state === 'pre' ? longDayFmt.format(g.date) : g.detail)}</div></div>
-      <div class="team"><a href="#team-${esc(home.team?.id)}">${teamLogo(home.team, 'big')}<span class="tn">${esc(home.team?.displayName)}</span></a><span class="muted small">${esc(rec(home))}</span></div>
+      <div class="team"><a href="#team-${esc(R.team?.id)}">${teamLogo(R.team, 'big')}<span class="tn">${esc(R.team?.displayName)}</span></a><span class="muted small">${esc(rec(R))}</span></div>`;
+    })()}
     </div>
     ${ls}
     <div class="meta">${esc(g.venue)}${g.tv ? ' · ' + esc(g.tv) : ''}${att}</div>
@@ -322,6 +348,8 @@ async function viewGame(id, quiet = false) {
     if (gameTab === 'box') { el.innerHTML = boxTab(s, g); wireSort(el); }
     if (gameTab === 'plays') { el.innerHTML = playsTab(s, g); wirePlays(el, s, g); }
     if (gameTab === 'stats') el.innerHTML = statsTab(s, g);
+    if (gameTab === 'lineups') el.innerHTML = lineupsTab(s, g);
+    if (gameTab === 'commentary') el.innerHTML = commentaryTab(s, g);
     if (gameTab === 'summary') drawWinProb(s, g);
   };
   $main.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
@@ -334,6 +362,7 @@ async function viewGame(id, quiet = false) {
 }
 
 function summaryTab(s, g) {
+  if (SOC) return soccerSummary(s, g);
   const out = [];
   // game leaders
   const L = s.leaders || [];
@@ -370,9 +399,63 @@ function summaryTab(s, g) {
   }
   return out.join('') || '<p class="empty">More details appear once the game starts.</p>';
 }
+const EV_ICON = t => /own goal/i.test(t) ? '⚽ OG' : /penalty - missed|penalty - saved/i.test(t) ? '✖ Pen' : /goal|penalty - scored/i.test(t) ? '⚽'
+  : /red card|second yellow/i.test(t) ? '🟥' : /yellow/i.test(t) ? '🟨' : /substitution/i.test(t) ? '⇄' : '';
+function soccerSummary(s, g) {
+  const out = [];
+  const evs = (s.keyEvents || []).filter(k => /goal|penalty|card/i.test(k.type?.text || ''));
+  if (evs.length) {
+    out.push(`<section class="card box"><h2>Goals &amp; cards</h2><div class="plays">${evs.map(k => {
+      const tid = String(k.team?.id || ''), isHome = tid === String(g.home.team?.id);
+      const [hc, ac] = pairColors(g.home.team?.color, g.away.team?.color);
+      const col = isHome ? hc : tid === String(g.away.team?.id) ? ac : 'transparent';
+      const who = (k.participants || []).map(x => x.athlete?.displayName).filter(Boolean);
+      const t = k.type?.text || '';
+      const goal = /goal|penalty - scored/i.test(t) && !/missed|saved/i.test(t);
+      const label = who.length ? `${who[0]}${goal && who[1] ? ` (assist ${who[1]})` : ''}` : (k.text || t);
+      return `<div class="play ${goal ? 'scoring' : ''}"><span class="clk num">${esc(k.clock?.displayValue || '')}</span>
+        <span class="txt"><i class="tm" style="background:${col}"></i>${EV_ICON(t)} ${esc(label)} <span class="muted small">${esc(t)}</span></span><span class="ps"></span></div>`;
+    }).join('')}</div></section>`);
+  }
+  const ts = keyStats(s);
+  if (ts.length) out.push(`<section class="card box"><h2>Match stats</h2>${statBars(ts, g)}</section>`);
+  if (g.state === 'pre') {
+    const form = c => c.form ? `<b>${esc(c.team?.shortDisplayName || c.team?.displayName)}</b> <span class="num">${esc(c.form.split('').join(' '))}</span>` : '';
+    const f = [form(g.home), form(g.away)].filter(Boolean);
+    out.push(`<section class="card box"><h2>Preview</h2><p class="muted">${LG.start} ${esc(longDayFmt.format(g.date))} at ${esc(timeFmt.format(g.date))}${g.venue ? ', ' + esc(g.venue) : ''}${g.tv ? '. On ' + esc(g.tv) : ''}.</p>
+      ${f.length ? `<p class="small" style="margin:8px 0 0">Recent form (latest last): ${f.join(' · ')}</p>` : ''}</section>`);
+  }
+  return out.join('') || '<p class="empty">More details appear once the match starts.</p>';
+}
+function lineupsTab(s, g) {
+  const rs = (s.rosters || []).slice().sort((a, b) => (a.homeAway === 'home' ? -1 : 1) - (b.homeAway === 'home' ? -1 : 1));
+  return rs.map(r => {
+    const st = (p, n) => +((p.stats || []).find(x => x.name === n)?.value ?? (p.stats || []).find(x => x.name === n)?.displayValue ?? 0) || 0;
+    const icons = p => [
+      '⚽'.repeat(Math.min(st(p, 'totalGoals'), 5)), st(p, 'goalAssists') ? `<span class="muted">A${st(p, 'goalAssists') > 1 ? '×' + st(p, 'goalAssists') : ''}</span>` : '',
+      st(p, 'redCards') ? '🟥' : st(p, 'yellowCards') ? '🟨' : '', p.subbedOut ? '<span class="muted">↓ off</span>' : '', p.subbedIn ? '<span class="muted">↑ on</span>' : '',
+    ].filter(Boolean).join(' ');
+    const row = p => `<tr><td class="num">${esc(p.jersey || '')}</td><td><a class="pname" href="#player-${esc(p.athlete?.id)}">${headshot(p.athlete)}<span>${esc(p.athlete?.displayName)} <small>${esc(p.position?.abbreviation || '')}</small></span></a></td>
+      <td class="num">${st(p, 'totalShots') || ''}</td><td>${icons(p)}</td></tr>`;
+    const starters = (r.roster || []).filter(p => p.starter), subsOn = (r.roster || []).filter(p => !p.starter && p.subbedIn), bench = (r.roster || []).filter(p => !p.starter && !p.subbedIn);
+    return `<section class="card box"><h2 style="display:flex;gap:10px;align-items:center">${teamLogo(r.team)}${esc(r.team?.displayName)}${r.formation ? ` <span class="muted small">${esc(r.formation)}</span>` : ''}</h2>
+      <div class="scroll"><table class="tbl"><thead><tr><th>#</th><th class="left">Starting XI</th><th>Shots</th><th></th></tr></thead><tbody>${starters.map(row).join('')}</tbody>
+      ${subsOn.length ? `<thead><tr><th></th><th class="left">Came on</th><th></th><th></th></tr></thead><tbody>${subsOn.map(row).join('')}</tbody>` : ''}</table></div>
+      ${bench.length ? `<p class="muted small" style="margin:8px 0 0">Unused: ${bench.map(p => esc(p.athlete?.displayName)).join(', ')}</p>` : ''}</section>`;
+  }).join('') + '<p class="muted small">⚽ goal · A assist · 🟨 yellow · 🟥 red · ↓ subbed off · ↑ came on</p>';
+}
+function commentaryTab(s, g) {
+  const cs = (s.commentary || []).slice().reverse().slice(0, 250);
+  return `<section class="card box"><div class="plays">${cs.map(c => {
+    const t = c.play?.type?.text || '';
+    return `<div class="play ${/goal/i.test(t) && !/attempt/i.test(t) ? 'scoring' : ''}"><span class="clk num">${esc(c.time?.displayValue || '')}</span><span class="txt">${EV_ICON(t)} ${esc(c.text || '')}</span><span class="ps"></span></div>`;
+  }).join('')}</div></section>`;
+}
 function keyStats(s) {
   const teams = s.boxscore?.teams || [];
   if (teams.length < 2) return [];
+  if (SOC) return statRows(teams, [['possessionPct', 'Possession %'], ['totalShots', 'Shots'], ['shotsOnTarget', 'On target'], ['wonCorners', 'Corners'],
+    ['accuratePasses', 'Accurate passes'], ['saves', 'Saves'], ['foulsCommitted', 'Fouls'], ['yellowCards', 'Yellow cards'], ['redCards', 'Red cards'], ['offsides', 'Offsides']]);
   const want = NFL ? [['totalYards', 'Total yards'], ['netPassingYards', 'Passing yards'], ['rushingYards', 'Rushing yards'], ['firstDowns', 'First downs'],
       ['thirdDownEff', '3rd down'], ['turnovers', 'Turnovers'], ['totalPenaltiesYards', 'Penalties'], ['possessionTime', 'Possession']]
     : [['fieldGoalPct', 'Field goal %'], ['threePointFieldGoalPct', '3-point %'], ['freeThrowPct', 'Free throw %'],
@@ -381,7 +464,8 @@ function keyStats(s) {
 }
 function statRows(teams, want) {
   const find = (t, n) => (t.statistics || []).find(x => x.name === n);
-  const away = teams.find(t => t.homeAway === 'away') || teams[0], home = teams.find(t => t.homeAway === 'home') || teams[1];
+  let away = teams.find(t => t.homeAway === 'away') || teams[0], home = teams.find(t => t.homeAway === 'home') || teams[1];
+  if (SOC) [away, home] = [home, away];  // football: home on the left
   return want.map(([n, label]) => {
     const a = find(away, n), h = find(home, n);
     if (!a || !h) return null;
@@ -389,7 +473,7 @@ function statRows(teams, want) {
   }).filter(Boolean);
 }
 function statBars(rows, g) {
-  const ca = hex(g.away.team?.color), ch = hex(g.home.team?.color);
+  let [ca, ch] = SOC ? pairColors(g.home.team?.color, g.away.team?.color) : pairColors(g.away.team?.color, g.home.team?.color);
   return rows.map(r => {
     const a = parseFloat(r.a) || 0, h = parseFloat(r.h) || 0, tot = a + h || 1;
     return `<div class="sbar"><span class="lab">${esc(r.label)}</span><span class="v num">${esc(r.a)}</span><span></span><span class="v r num">${esc(r.h)}</span>
@@ -399,7 +483,7 @@ function statBars(rows, g) {
 function statsTab(s, g) {
   const teams = s.boxscore?.teams || [];
   const names = (teams[0]?.statistics || []).map(x => [x.name, x.label]);
-  return `<section class="card box"><div style="display:flex;justify-content:space-between;margin-bottom:6px"><b>${esc(g.away.team?.abbreviation)}</b><b>${esc(g.home.team?.abbreviation)}</b></div>${statBars(statRows(teams, names), g)}</section>`;
+  return `<section class="card box"><div style="display:flex;justify-content:space-between;margin-bottom:6px"><b>${esc((SOC ? g.home : g.away).team?.abbreviation)}</b><b>${esc((SOC ? g.away : g.home).team?.abbreviation)}</b></div>${statBars(statRows(teams, names), g)}</section>`;
 }
 
 let boxSort = null;
@@ -510,6 +594,7 @@ function standGroups(d) {
   walk(d);  // single-table leagues like the NBL put the entries at the top level, with no children
   return out;
 }
+const seedOf = e => +stat(e, 'playoffSeed') || +stat(e, 'rank') || 99;  // football tables use "rank"
 const allEntries = d => standGroups(d).flatMap(g => g.entries);
 async function viewStandings() {
   const token = ++renderToken;
@@ -521,35 +606,40 @@ async function viewStandings() {
   const fav = follows();
   const groups = standGroups(d);
   const season = d.seasons?.[0]?.displayName || d.standings?.seasonDisplayName || d.children?.[0]?.standings?.seasonDisplayName || '';
-  const cols = NFL
+  const cols = SOC
+    ? [['P', 'gamesPlayed', 'GP'], ['W', 'wins'], ['D', 'ties'], ['L', 'losses'], ['GF', 'pointsFor'], ['GA', 'pointsAgainst'], ['GD', 'pointDifferential'], ['Pts', 'points']]
+    : NFL
     ? [['W', 'wins'], ['L', 'losses'], ['T', 'ties'], ['PCT', 'winPercent', 'PCT'], ['PF', 'pointsFor', 'PF'], ['PA', 'pointsAgainst', 'PA'], ['DIFF', 'differential', 'DIFF'], ['Strk', 'streak', 'STRK']]
     : LG.key === 'nbl'
     ? [['W', 'wins'], ['L', 'losses'], ['PCT', 'winPercent', 'PCT'], ['GB', 'gamesBehind', 'GB'], ['PPG', 'avgPointsFor', 'PPG'], ['OPP', 'avgPointsAgainst', 'OPP PPG'], ['DIFF', 'differential', 'DIFF'], ['Strk', 'streak', 'STRK']]
     : [['W', 'wins'], ['L', 'losses'], ['PCT', 'winPercent', 'PCT'], ['GB', 'gamesBehind', 'GB'], ['L10', 'Last Ten Games', 'lasttengames', 'L10'], ['Strk', 'streak', 'STRK']];
   const seedCls = n => n <= LG.seeds ? 'po' : LG.playIn && n <= LG.playIn ? 'pi' : '';
-  $main.innerHTML = `<h1>Standings</h1>${season ? `<p class="muted" style="margin-top:-8px">${esc(season)} regular season</p>` : ''}
+  const zones = SOC ? [...new Map(groups.flatMap(c => c.entries).filter(e => e.note?.description).map(e => [e.note.description, e.note])).values()]
+    .sort((a, b) => (a.rank || 0) - (b.rank || 0)) : [];
+  $main.innerHTML = `<h1>${SOC ? 'Table' : 'Standings'}</h1>${season ? `<p class="muted" style="margin-top:-8px">${esc(season)}${SOC ? '' : ' regular season'}</p>` : ''}
   ${standTabs('table')}
   <div class="cols">${groups.map(c => {
-    const entries = c.entries.slice().sort((a, b) => (+stat(a, 'playoffSeed') || 99) - (+stat(b, 'playoffSeed') || 99));
+    const entries = c.entries.slice().sort((a, b) => seedOf(a) - seedOf(b));
     return `<section class="card box"><h2>${esc(c.name)}</h2><div class="scroll"><table class="tbl st-tbl">
       <thead><tr><th>#</th><th style="text-align:left">Team</th>${cols.map(x => `<th>${x[0]}</th>`).join('')}</tr></thead>
       <tbody>${entries.map((e, i) => {
-        const seed = +stat(e, 'playoffSeed') || i + 1;
+        const seed = seedOf(e) < 99 ? seedOf(e) : i + 1;
         const t = e.team || {};
-        return `<tr><td><span class="seed ${seedCls(seed)}">${seed}</span></td>
+        const zone = SOC && e.note?.color ? ` style="background:${esc(e.note.color)};color:#0b0f1a" title="${esc(e.note.description || '')}"` : '';
+        return `<tr><td><span class="seed ${SOC ? '' : seedCls(seed)}"${zone}>${seed}</span></td>
           <td style="position:static"><a class="pname" href="#team-${esc(t.id)}">${teamLogo(t)}<span>${esc(t.shortDisplayName || t.displayName)}${fav.has(String(t.id)) ? ' <span style="color:var(--accent)">★</span>' : ''}</span></a></td>
           ${cols.map(x => `<td class="num">${esc(stat(e, ...x.slice(1)))}</td>`).join('')}</tr>`;
       }).join('')}</tbody></table></div></section>`;
   }).join('') || '<p class="empty">Standings are not available right now.</p>'}</div>
-  <div class="legend"><span><i style="background:var(--playoff)"></i>${LG.poLabel || 'Playoff spot'} (1–${LG.seeds})</span>${LG.playIn ? `<span><i style="background:var(--playin)"></i>${LG.piLabel || 'Play-in'} (${LG.seeds + 1}–${LG.playIn})</span>` : ''}
-    ${NFL ? '<span class="muted">Number = seed in the conference</span>' : ''}</div>`;
+  ${SOC ? `<div class="legend">${zones.map(z => `<span><i style="background:${esc(z.color)}"></i>${esc(z.description)}</span>`).join('')}</div>` : `<div class="legend"><span><i style="background:var(--playoff)"></i>${LG.poLabel || 'Playoff spot'} (1–${LG.seeds})</span>${LG.playIn ? `<span><i style="background:var(--playin)"></i>${LG.piLabel || 'Play-in'} (${LG.seeds + 1}–${LG.playIn})</span>` : ''}
+    ${NFL ? '<span class="muted">Number = seed in the conference</span>' : ''}</div>`}`;
 }
 
-const standTabs = on => `<div class="subtabs" role="tablist">${[['table', 'Table', '#standings'], ['ranks', 'Offence & defence', '#standings-ranks']]
+const standTabs = on => `<div class="subtabs" role="tablist">${[['table', 'Table', '#standings'], ['ranks', SOC ? 'Attack & defence' : 'Offence & defence', '#standings-ranks']]
   .map(([k, l, h]) => `<a class="btn ${k === on ? 'on' : ''}" href="${h}" role="tab" aria-selected="${k === on}">${l}</a>`).join('')}</div>`;
 async function viewRanks(sortKey) {
   const token = ++renderToken;
-  $main.innerHTML = `<h1>Standings</h1>${standTabs('ranks')}<p class="loading">Loading rankings…</p>`;
+  $main.innerHTML = `<h1>${SOC ? 'Table' : 'Standings'}</h1>${standTabs('ranks')}<p class="loading">Loading rankings…</p>`;
   let m;
   try { m = await leagueRanks(await api.standings().catch(() => null)); }
   catch (e) { m = null; }
@@ -561,15 +651,15 @@ async function viewRanks(sortKey) {
   const cell = (val, rank) => { const t = rankTier(rank, n);
     return `<td class="num rk">${val}<span class="chip ${t.k}">${ord(rank)}</span></td>`; };
   const th = (k, label) => `<th class="num"><a class="sortlink ${k === sortKey ? 'on' : ''}" href="#standings-ranks-${k}">${label}${k === sortKey ? ' ▾' : ''}</a></th>`;
-  $main.innerHTML = `<h1>Standings</h1>${standTabs('ranks')}
-    <section class="card box"><h2>Offence &amp; defence rankings</h2>
-    <p class="muted small" style="margin:4px 0 12px">Offence = points scored per game. Defence = points allowed per game (fewer is better). Net = the difference.
+  $main.innerHTML = `<h1>${SOC ? 'Table' : 'Standings'}</h1>${standTabs('ranks')}
+    <section class="card box"><h2>${SOC ? 'Attack' : 'Offence'} &amp; defence rankings</h2>
+    <p class="muted small" style="margin:4px 0 12px">${SOC ? 'Attack' : 'Offence'} = ${UNIT} scored per game. Defence = ${UNIT} ${SOC ? 'conceded' : 'allowed'} per game (fewer is better). Net = the difference.
       Tap a heading to sort.${LG.pace ? ' Not adjusted for pace, so fast-paced teams score and allow a little more.' : ''}</p>
     <div class="scroll"><table class="tbl st-tbl rk-tbl">
-      <thead><tr><th>#</th><th style="text-align:left">Team</th>${th('off', 'Offence')}${th('def', 'Defence')}${th('net', 'Net')}</tr></thead>
+      <thead><tr><th>#</th><th style="text-align:left">Team</th>${th('off', SOC ? 'Attack' : 'Offence')}${th('def', 'Defence')}${th('net', 'Net')}</tr></thead>
       <tbody>${rows.map((x, i) => `<tr><td class="num">${i + 1}</td>
         <td style="position:static"><a class="pname" href="#team-${esc(x.id)}">${teamLogo(x.team)}<span>${esc(x.team.shortDisplayName || x.team.name || x.team.displayName)}${fav.has(x.id) ? ' <span style="color:var(--accent)">★</span>' : ''}</span></a></td>
-        ${cell(x.ppg.toFixed(1), x.ppgRank)}${cell(x.opp.toFixed(1), x.oppRank)}${cell(sign(x.net), x.netRank)}</tr>`).join('')}</tbody>
+        ${cell(x.ppg.toFixed(DP), x.ppgRank)}${cell(x.opp.toFixed(DP), x.oppRank)}${cell(sign(x.net), x.netRank)}</tr>`).join('')}</tbody>
     </table></div></section>
     <div class="legend"><span><i class="chipdot easy"></i>Top ${tierSize(n)}</span><span><i class="chipdot mid"></i>Middle</span><span><i class="chipdot hard"></i>Bottom ${tierSize(n)}</span></div>`;
 }
@@ -581,7 +671,7 @@ function winPctMap(standings) {
     const w = parseFloat(stat(e, 'wins')), l = parseFloat(stat(e, 'losses')), t = parseFloat(stat(e, 'ties')) || 0;
     let p = parseFloat(stat(e, 'winPercent', 'PCT'));
     if (!isFinite(p) && w + l + t > 0) p = (w + t / 2) / (w + l + t);
-    if (isFinite(p)) m[String(e.team?.id)] = { pct: p, seed: +stat(e, 'playoffSeed') || 99, rec: `${w}-${l}` };
+    if (isFinite(p)) m[String(e.team?.id)] = { pct: p, seed: seedOf(e), rec: `${w}-${l}` };
   }
   return m;
 }
@@ -641,17 +731,19 @@ function rankTier(r, n = 30) {
   if (r > n - k) return { k: 'hard', t: `Bottom ${k}` };
   return { k: 'mid', t: 'Middle' };
 }
-const sign = v => (v >= 0 ? '+' : '') + v.toFixed(1);
+const DP = SOC ? 2 : 1;  // goals per game need two decimals
+const sign = v => (v >= 0 ? '+' : '') + v.toFixed(DP);
+const UNIT = SOC ? 'goals' : 'points';
 function rankCard(me, n) {
   if (!me) return '';
   const tile = (label, rank, val, sub) => { const t = rankTier(rank, n);
     return `<div class="tile"><span>${label}</span><b class="num">${isFinite(rank) ? ord(rank) : '—'}<small class="of"> of ${n}</small></b>
       <em><span class="chip ${t.k}">${t.t}</span> ${val} ${sub}</em></div>`; };
-  return `<section class="card box"><h2>Offence &amp; defence</h2>
-    <p class="muted small" style="margin:4px 0 12px">League rank. Offence = points scored per game, defence = points allowed per game (fewer is better).</p>
+  return `<section class="card box"><h2>${SOC ? 'Attack' : 'Offence'} &amp; defence</h2>
+    <p class="muted small" style="margin:4px 0 12px">League rank. ${SOC ? 'Attack' : 'Offence'} = ${UNIT} scored per game, defence = ${UNIT} ${SOC ? 'conceded' : 'allowed'} per game (fewer is better).</p>
     <div class="tiles">
-      ${tile('Offence', me.ppgRank, me.ppg.toFixed(1), 'pts/game')}
-      ${tile('Defence', me.oppRank, me.opp.toFixed(1), 'allowed')}
+      ${tile(SOC ? 'Attack' : 'Offence', me.ppgRank, me.ppg.toFixed(DP), SOC ? 'goals/game' : 'pts/game')}
+      ${tile('Defence', me.oppRank, me.opp.toFixed(DP), SOC ? 'conceded' : 'allowed')}
       ${tile('Overall (net)', me.netRank, sign(me.net), 'per game')}
     </div><p class="small" style="margin:10px 0 0"><a href="#standings-ranks">See all ${n} teams ›</a></p></section>`;
 }
@@ -679,7 +771,8 @@ function teamGames(sched, id, wp) {
     const me = String(g.home.team?.id) === String(id) ? g.home : g.away;
     const opp = me === g.home ? g.away : g.home;
     const ms = parseFloat(scoreOf(me.score)), os = parseFloat(scoreOf(opp.score));
-    return { g, me, opp, home: me === g.home, done: g.state === 'post', win: me.winner === true || (isFinite(ms) && isFinite(os) && ms > os),
+    const draw = g.state === 'post' && isFinite(ms) && isFinite(os) && ms === os;
+    return { g, me, opp, home: me === g.home, done: g.state === 'post', draw, win: !draw && (me.winner === true || (isFinite(ms) && isFinite(os) && ms > os)),
       ms, os, oppPct: wp[String(opp.team?.id)]?.pct, oppSeed: wp[String(opp.team?.id)]?.seed };
   })
   // A game that started over 8 hours ago but never got a final score (postponed, or ESPN never updated it) is not upcoming.
@@ -694,7 +787,7 @@ function backToBacks(gs) {
 }
 function schedRow(x, id) {
   const d = difficulty(x.oppPct);
-  const res = x.done ? `<span class="res ${x.win ? 'w' : 'l'}">${x.win ? 'W' : 'L'}</span> <span class="num">${esc(scoreOf(x.me.score))}–${esc(scoreOf(x.opp.score))}</span>`
+  const res = x.done ? `<span class="res ${x.win ? 'w' : x.draw ? 'd' : 'l'}">${x.win ? 'W' : x.draw ? 'D' : 'L'}</span> <span class="num">${esc(scoreOf(x.me.score))}–${esc(scoreOf(x.opp.score))}</span>`
     : `<span class="muted small">${esc(timeFmt.format(x.g.date))}</span>`;
   return `<a class="g srow" href="#game-${esc(x.g.id)}"><div class="st">${esc(shortDateFmt.format(x.g.date))}</div>
     <div class="t">${teamLogo(x.opp.team)}<span class="nm">${x.home ? 'vs' : '@'} ${esc(x.opp.team?.shortDisplayName || x.opp.team?.displayName)}</span>
@@ -707,6 +800,9 @@ function findCategories(o, depth = 0) {
   for (const v of Object.values(o)) { const r = findCategories(v, depth + 1); if (r) return r; }
   return null;
 }
+// W-L, or W-D-L for football
+const split0 = gs => SOC ? `${gs.filter(x => x.win).length}-${gs.filter(x => x.draw).length}-${gs.filter(x => !x.win && !x.draw).length}`
+  : `${gs.filter(x => x.win).length}-${gs.filter(x => !x.win).length}`;
 let teamTab = 'overview';
 async function viewTeam(id, tab) {
   if (tab) teamTab = tab;
@@ -726,7 +822,7 @@ async function viewTeam(id, tab) {
   const rCard = ranks ? rankCard(ranks[String(id)], ranks._n) : '';
   const games = teamGames(sched, id, wp);
   const done = games.filter(x => x.done), left = games.filter(x => !x.done);
-  const record = team.record?.items?.find(r => r.type === 'total')?.summary || team.record?.items?.[0]?.summary || (done.length ? `${done.filter(x => x.win).length}-${done.filter(x => !x.win).length}` : '');
+  const record = team.record?.items?.find(r => r.type === 'total')?.summary || team.record?.items?.[0]?.summary || (done.length ? split0(done) : '');
   const on = follows().has(String(id));
   const tabs = [['overview', 'Overview'], ['schedule', 'Schedule'], ['stats', 'Stats'], ['roster', 'Roster']];
 
@@ -742,7 +838,7 @@ async function viewTeam(id, tab) {
       <div class="tile"><span>Next ${N} games</span><b class="num">${fmtPct(sosNext)}</b><em>${esc(sosLabel(sosNext))}</em></div>
       <div class="tile"><span>Played so far</span><b class="num">${fmtPct(sosPast)}</b><em>${esc(sosLabel(sosPast))} · ${done.length} games</em></div>
       <div class="tile"><span>Still to come</span><b class="num sm">${left.filter(x => x.home).length} home · ${left.filter(x => !x.home).length} away</b>
-        <em>${NFL ? '' : `${backToBacks(left)} back-to-backs · `}${left.filter(x => x.oppSeed <= LG.seeds).length} vs top-${LG.seeds} teams</em></div>
+        <em>${NFL || SOC ? '' : `${backToBacks(left)} back-to-backs · `}${left.filter(x => x.oppSeed <= LG.seeds).length} vs top-${LG.seeds} teams</em></div>
     </div>
     ${strip ? `<h2 style="margin:16px 0 8px;font-size:.9rem">Next ${N}</h2><div class="strip">${strip}</div>
       <div class="legend" style="margin:8px 0 0"><span><i class="chipdot hard"></i>Hard (opponent .600+)</span><span><i class="chipdot mid"></i>Medium</span><span><i class="chipdot easy"></i>Easy (under .450)</span></div>` : ''}
@@ -750,14 +846,16 @@ async function viewTeam(id, tab) {
 
   // computed stats
   const pf = avg(done.map(x => x.ms)), pa = avg(done.map(x => x.os));
-  const split = gs => `${gs.filter(x => x.win).length}-${gs.filter(x => !x.win).length}`;
+  const split = split0;
   const last10 = done.slice(-N);
   let streak = '';
-  if (done.length) { const lastW = done[done.length - 1].win; let n = 0; for (let i = done.length - 1; i >= 0 && done[i].win === lastW; i--) n++; streak = (lastW ? 'W' : 'L') + n; }
+  const res1 = x => x.win ? 'W' : x.draw ? 'D' : 'L';
+  if (done.length) { const last = res1(done[done.length - 1]); let n = 0; for (let i = done.length - 1; i >= 0 && res1(done[i]) === last; i--) n++; streak = last + n; }
   const calc = done.length ? `<section class="card box"><h2>Season so far</h2><div class="tiles" style="margin-top:12px">
-      <div class="tile"><span>Points per game</span><b class="num">${pf.toFixed(1)}</b></div>
-      <div class="tile"><span>Points allowed per game</span><b class="num">${pa.toFixed(1)}</b></div>
-      <div class="tile"><span>Point differential</span><b class="num">${(pf - pa >= 0 ? '+' : '') + (pf - pa).toFixed(1)}</b></div>
+      <div class="tile"><span>${SOC ? 'Goals' : 'Points'} per game</span><b class="num">${pf.toFixed(DP)}</b></div>
+      <div class="tile"><span>${SOC ? 'Goals conceded' : 'Points allowed'} per game</span><b class="num">${pa.toFixed(DP)}</b></div>
+      <div class="tile"><span>${SOC ? 'Goal difference' : 'Point differential'}</span><b class="num">${SOC ? sign(done.reduce((a, x) => a + (x.ms - x.os), 0)).replace('.00', '') : (pf - pa >= 0 ? '+' : '') + (pf - pa).toFixed(1)}</b></div>
+      ${SOC ? `<div class="tile"><span>Clean sheets</span><b class="num">${done.filter(x => x.os === 0).length}</b></div>` : ''}
       <div class="tile"><span>Home / away</span><b class="num">${split(done.filter(x => x.home))} · ${split(done.filter(x => !x.home))}</b></div>
       <div class="tile"><span>Last ${N}</span><b class="num">${split(last10)}</b><em>Streak ${esc(streak)}</em></div>
       <div class="tile"><span>Vs top-${LG.seeds} teams</span><b class="num">${split(done.filter(x => x.oppSeed <= LG.seeds))}</b></div>
@@ -833,7 +931,7 @@ async function allTeams() {
     const list = ((await api.teams()).sports?.[0]?.leagues?.[0]?.teams || []).map(x => x.team).filter(t => t?.id);
     if (list.length >= LG.teams) return list;
   } catch {}
-  return NFL ? NFL_TEAMS : LG.key === 'nbl' ? NBL_TEAMS : NBA_TEAMS;
+  return NFL ? NFL_TEAMS : LG.key === 'nbl' ? NBL_TEAMS : LG.key === 'nba' ? NBA_TEAMS : [];
 }
 let playerIndex = null;
 async function loadPlayerIndex() {
@@ -1005,6 +1103,20 @@ function seasonAverages(labels, rows) {
 const NFL_WORDS = { PASS: 'Passing', RUSH: 'Rushing', REC: 'Receiving', DEF: 'Defence', KICK: 'Kicking', PUNT: 'Punting', RET: 'Returns',
   YDS: 'yards', TD: 'TDs', CMP: 'completions', ATT: 'attempts', INT: 'interceptions', CAR: 'carries', TGTS: 'targets', TOT: 'tackles',
   SOLO: 'solo tackles', SACK: 'sacks', SACKS: 'sacks', RTG: 'rating', QBR: 'QBR', FUM: 'fumbles', LOST: 'fumbles lost', PD: 'passes defended' };
+const SOC_WORDS = { G: 'Goals', A: 'Assists', SHOT: 'Shots', SOG: 'On target', FC: 'Fouls', FA: 'Fouled', OFF: 'Offsides', YC: 'Yellow cards',
+  RC: 'Red cards', SV: 'Saves', GA: 'Goals against', CS: 'Clean sheets', STRT: 'Starts', SUB: 'Sub apps' };
+// Football: season totals matter more than per-game averages, so show the total with the per-game rate under it.
+function socTiles(labels, rows) {
+  const tile = (label, big, sub) => `<div class="tile"><span>${label}</span><b class="num">${esc(big)}</b>${sub ? `<em>${esc(sub)}</em>` : ''}</div>`;
+  const out = [tile('Appearances', rows.length)];
+  labels.forEach((l, i) => {
+    const L = String(l).toUpperCase();
+    if (!SOC_WORDS[L] || L === 'FA' || L === 'OFF') return;
+    const tot = rows.reduce((a, r) => a + (parseFloat(r.stats[i]) || 0), 0);
+    out.push(tile(SOC_WORDS[L], tot, rows.length ? `${(tot / rows.length).toFixed(2)} per game` : ''));
+  });
+  return out.join('');
+}
 function nflTiles(labels, tile) {
   const want = labels.map(l => String(l).toUpperCase()).filter(l => /(YDS|TD|REC|CAR|CMP|ATT|INT|TOT|SACKS?|RTG|TGTS)$/.test(l) && !/AVG|LNG/.test(l)).slice(0, 10);
   return want.map(l => tile(l, /RTG$/.test(l) ? 'Passer rating' : l.split(' ').map(w => NFL_WORDS[w] || w).join(' ').replace(/^./, c => c.toUpperCase()) + ' per game')).join('');
@@ -1025,7 +1137,7 @@ async function viewPlayer(id) {
     ath.displayHeight || fromIdx.ht, ath.displayWeight || fromIdx.wt, (ath.age || fromIdx.age) ? `Age ${ath.age || fromIdx.age}` : ''].filter(Boolean);
   let { labels, rows: allRows } = parseGamelog(gl.value);
   let fromBox = false;
-  if (!allRows.length && !NFL && team?.id) {
+  if (!allRows.length && !NFL && !SOC && team?.id) {
     const b = await gamelogFromBoxScores(id, team.id).catch(() => null);
     if (token !== renderToken) return;
     if (b?.rows.length) { ({ labels, rows: allRows } = b); fromBox = true; }
@@ -1035,9 +1147,9 @@ async function viewPlayer(id) {
   const rows = playerType ? allRows.filter(r => r.type === playerType) : allRows;
   const av = rows.length ? seasonAverages(labels, rows) : {};
   const tile = (k, label) => av[k] != null ? `<div class="tile"><span>${label}</span><b class="num">${esc(av[k])}</b></div>` : '';
-  const chartStats = NFL ? labels.map(l => String(l).toUpperCase()).filter(l => /(YDS|TD|REC|TOT|SACK|CAR|CMP)$/.test(l) && !/AVG|LNG/.test(l)).slice(0, 7)
+  const chartStats = SOC ? ['G', 'A', 'SHOT', 'SOG', 'SV', 'GA'].filter(k => colIdx(labels, k) >= 0) : NFL ? labels.map(l => String(l).toUpperCase()).filter(l => /(YDS|TD|REC|TOT|SACK|CAR|CMP)$/.test(l) && !/AVG|LNG/.test(l)).slice(0, 7)
     : ['PTS', 'REB', 'AST', '3PT', 'STL', 'BLK', 'MIN'].filter(k => colIdx(labels, k) >= 0);
-  if (!chartStats.includes(playerStat)) playerStat = chartStats.find(k => /YDS$/.test(k)) || chartStats[0];
+  if (!chartStats.includes(playerStat)) playerStat = chartStats.find(k => /YDS$/.test(k)) || (SOC && chartStats.includes('G') ? 'G' : chartStats[0]);
 
   // career by season (if ESPN returns it in the expected shape)
   const ccats = (cs.value?.categories || []).filter(c => (c.statistics || []).length && (c.labels || []).length);
@@ -1062,8 +1174,8 @@ async function viewPlayer(id) {
         ${team ? `<a class="pteam" href="#team-${esc(team.id)}">${esc(team.displayName)} ›</a>` : ''}
         <div class="muted small">${esc(bio.join(' · '))}</div></div></section>
     ${types.length > 1 ? `<div class="subtabs">${types.map(t => `<button class="btn ${t === playerType ? 'on' : ''}" data-type="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
-    ${rows.length ? `<section class="card box" style="margin-top:14px"><h2>${esc(playerType || 'Season')} averages · ${rows.length} games</h2>${fromBox ? '<p class="muted small" style="margin:4px 0 0">Worked out from this season\'s box scores (ESPN has no game log for this league).</p>' : ''}
-      <div class="tiles big" style="margin-top:12px">${NFL ? nflTiles(labels, tile)
+    ${rows.length ? `<section class="card box" style="margin-top:14px"><h2>${esc(playerType || 'Season')}${SOC ? '' : ' averages'} · ${rows.length} games</h2>${fromBox ? '<p class="muted small" style="margin:4px 0 0">Worked out from this season\'s box scores (ESPN has no game log for this league).</p>' : ''}
+      <div class="tiles big" style="margin-top:12px">${SOC ? socTiles(labels, rows) : NFL ? nflTiles(labels, tile)
         : `${tile('PTS', 'Points')}${tile('REB', 'Rebounds')}${tile('AST', 'Assists')}${tile('FG%', 'Field goal %')}
         ${tile('3P%', '3-point %')}${tile('FT%', 'Free throw %')}${tile('STL', 'Steals')}${tile('BLK', 'Blocks')}${tile('TO', 'Turnovers')}${tile('MIN', 'Minutes')}`}</div></section>
     <section class="card box"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2>Game by game</h2>
@@ -1135,9 +1247,10 @@ async function viewFollowing() {
 
 // ------------------------------------------------------------------ start
 if (DEMO) document.getElementById('demo-banner').hidden = false;
-document.title = `Courtside · ${LG.name} scores`;
+document.title = `Courtside · ${LG.name} ${SOC ? 'results' : 'scores'}`;
 document.documentElement.dataset.league = LG.key;
 document.querySelectorAll('.lg-name').forEach(x => x.textContent = LG.name);
+if (SOC) document.querySelectorAll('[data-nav="standings"]').forEach(a => { const t = [...a.childNodes].reverse().find(n => n.nodeType === 3 && n.textContent.trim()); if (t) t.textContent = 'Table'; });
 document.querySelectorAll('[data-league]').forEach(b => {
   const on = b.dataset.league === LG.key;
   b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);

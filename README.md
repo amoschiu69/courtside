@@ -1,4 +1,4 @@
-# 🏀🏈 Courtside: NBA, NFL and NBL scores, FotMob-style
+# 🏀🏈⚽ Courtside: NBA, NFL, NBL, Premier League and Champions League scores, FotMob-style
 
 A fast, mobile-first NBA app: live scores, box scores, play-by-play, win probability, standings, team pages, news and followed teams. Plain HTML/CSS/JavaScript, no build step, hosted free on GitHub Pages.
 
@@ -12,7 +12,8 @@ A fast, mobile-first NBA app: live scores, box scores, play-by-play, win probabi
 
 ## Features
 
-- **NBA / NFL / NBL switch** in the header. The site remembers your choice; links can force one with `?league=nba`, `?league=nfl` or `?league=nbl`.
+- **League switch** in the header: NBA, NFL, NBL, Premier League (EPL) and Champions League (UCL). The site remembers your choice; links can force one with `?league=nba`, `nfl`, `nbl`, `epl` or `ucl`.
+- **Football pages**: goal scorers on the results list, match stats, lineups with formations, goals and cards, live commentary, the league table with zones (Champions League places, relegation), and W-D-L records.
 - **Games by day:** date strip in *your* time zone (ESPN groups games by US Eastern date; the app merges and re-splits them so an Australian visitor sees Sunday-night US games on Monday). Live games pulse and refresh every 20 seconds.
 - **Game page:** score, quarter-by-quarter line score, venue/TV/attendance, then tabs:
   - *Summary:* game leaders, win-probability chart, key team stats, latest plays (pre-game: preview and injuries)
@@ -36,7 +37,7 @@ A fast, mobile-first NBA app: live scores, box scores, play-by-play, win probabi
 - `index.html`: page shell and navigation (top tabs on desktop, bottom bar on phones)
 - `style.css`: all styling
 - `app.js`: data fetching, a small hash router (`#game-ID`, `#team-ID`, `#standings`…) and the views
-- `demo/`: sample data in ESPN's JSON format (made by `tools/make_demo.py`, `tools/make_demo_nfl.py` for `demo/nfl/` and `tools/make_demo_nbl.py` for `demo/nbl/`), used with `?demo=1`
+- `demo/`: sample data in ESPN's JSON format (made by `tools/make_demo.py`, `tools/make_demo_nfl.py` for `demo/nfl/` `tools/make_demo_nbl.py` for `demo/nbl/` and `tools/make_demo_soccer.py` for `demo/epl/` and `demo/ucl/`), used with `?demo=1`
 
 Data comes from ESPN's public JSON endpoints (`site.api.espn.com`), fetched directly in the visitor's browser, so no server is needed. These endpoints are unofficial and undocumented, so they could change; the app shows a friendly error with a retry button if a request fails.
 
