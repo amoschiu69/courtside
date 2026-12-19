@@ -15,6 +15,10 @@ const LEAGUES = {
          pace: false, soccer: true, searchRe: /soccer|eng\.1/i, example: '“Saka” or “Arsenal”' },
   ucl: { key: 'ucl', name: 'Champions League', short: 'UCL', path: 'soccer/uefa.champions', teams: 36, seeds: 8, playIn: 24, start: 'Kick-off',
          recent: 5, pace: false, soccer: true, searchRe: /soccer|uefa/i, example: '“Mbappé” or “Real Madrid”' },
+  alm: { key: 'alm', name: 'A-League', short: 'ALM', path: 'soccer/aus.1', teams: 12, seeds: 6, playIn: 0, start: 'Kick-off', recent: 5,
+         pace: false, soccer: true, searchRe: /soccer|aus\.1/i, example: '“Sydney FC” or “Wanderers”',
+         // ESPN doesn't mark the finals places for the A-League, so they're set here
+         zones: [[1, 2, '#81D6AC', 'Finals – straight to semi-finals'], [3, 6, '#B2D7F5', 'Finals – elimination final']] },
 };
 const savedLeague = (() => { try { return localStorage.getItem('courtside.league'); } catch { return null; } })();
 const LG = LEAGUES[new URLSearchParams(location.search).get('league')] || LEAGUES[savedLeague] || LEAGUES.nba;
@@ -614,8 +618,11 @@ async function viewStandings() {
     ? [['W', 'wins'], ['L', 'losses'], ['PCT', 'winPercent', 'PCT'], ['GB', 'gamesBehind', 'GB'], ['PPG', 'avgPointsFor', 'PPG'], ['OPP', 'avgPointsAgainst', 'OPP PPG'], ['DIFF', 'differential', 'DIFF'], ['Strk', 'streak', 'STRK']]
     : [['W', 'wins'], ['L', 'losses'], ['PCT', 'winPercent', 'PCT'], ['GB', 'gamesBehind', 'GB'], ['L10', 'Last Ten Games', 'lasttengames', 'L10'], ['Strk', 'streak', 'STRK']];
   const seedCls = n => n <= LG.seeds ? 'po' : LG.playIn && n <= LG.playIn ? 'pi' : '';
-  const zones = SOC ? [...new Map(groups.flatMap(c => c.entries).filter(e => e.note?.description).map(e => [e.note.description, e.note])).values()]
-    .sort((a, b) => (a.rank || 0) - (b.rank || 0)) : [];
+  const fixedZones = (LG.zones || []).map(([lo, hi, color, description], k) => ({ lo, hi, color, description, rank: k }));
+  const zoneFor = (e, seed) => e.note?.color ? e.note : fixedZones.find(z => seed >= z.lo && seed <= z.hi);
+  const zones = !SOC ? [] : fixedZones.length && !groups.some(c => c.entries.some(e => e.note?.color)) ? fixedZones
+    : [...new Map(groups.flatMap(c => c.entries).filter(e => e.note?.description).map(e => [e.note.description, e.note])).values()]
+    .sort((a, b) => (a.rank || 0) - (b.rank || 0));
   $main.innerHTML = `<h1>${SOC ? 'Table' : 'Standings'}</h1>${season ? `<p class="muted" style="margin-top:-8px">${esc(season)}${SOC ? '' : ' regular season'}</p>` : ''}
   ${standTabs('table')}
   <div class="cols">${groups.map(c => {
@@ -625,7 +632,8 @@ async function viewStandings() {
       <tbody>${entries.map((e, i) => {
         const seed = seedOf(e) < 99 ? seedOf(e) : i + 1;
         const t = e.team || {};
-        const zone = SOC && e.note?.color ? ` style="background:${esc(e.note.color)};color:#0b0f1a" title="${esc(e.note.description || '')}"` : '';
+        const z = SOC ? zoneFor(e, seed) : null;
+        const zone = z ? ` style="background:${esc(z.color)};color:#0b0f1a" title="${esc(z.description || '')}"` : '';
         return `<tr><td><span class="seed ${SOC ? '' : seedCls(seed)}"${zone}>${seed}</span></td>
           <td style="position:static"><a class="pname" href="#team-${esc(t.id)}">${teamLogo(t)}<span>${esc(t.shortDisplayName || t.displayName)}${fav.has(String(t.id)) ? ' <span style="color:var(--accent)">★</span>' : ''}</span></a></td>
           ${cols.map(x => `<td class="num">${esc(stat(e, ...x.slice(1)))}</td>`).join('')}</tr>`;

@@ -62,7 +62,7 @@ def build(key, teams, league_name, zones):
     form = {t[0]: "".join(rng.choice("WWDLW") for _ in range(5)) for t in teams}
     recs = {}
     for t in teams:
-        if key == "epl":
+        if key in ("epl", "alm"):
             w, d = rng.randint(2, 11), rng.randint(0, 4); recs[t[0]] = (w, d, 15 - w - d)
         else:  # six league-phase games played
             w = rng.randint(0, 6); d = rng.randint(0, 6 - w); recs[t[0]] = (w, d, 6 - w - d)
@@ -73,7 +73,7 @@ def build(key, teams, league_name, zones):
     for gi, f in enumerate(fixtures):
         home, away, state, hr = f[:4]
         gid = str(401870000 + gi + (100 if key == "ucl" else 0))
-        date = (datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc) + timedelta(hours=hr)).isoformat().replace("+00:00", "Z")
+        date = (datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc) + timedelta(hours=hr + (8 if key == "alm" else 0))).isoformat().replace("+00:00", "Z")
         hs, as_ = (rng.randint(0, 3), rng.randint(0, 3)) if state != "pre" else (0, 0)
         details, key_events, comm = [], [{"type": {"text": "Kickoff"}, "clock": {"displayValue": ""}, "text": "First Half begins."}], []
         minute_cap = 90 if state == "post" else (67 if f[4:] == ("67'",) else 45)
@@ -120,7 +120,7 @@ def build(key, teams, league_name, zones):
             if state == "post":
                 c["winner"] = (hs > as_) if side == "home" else (as_ > hs)
             comps.append(c)
-        comp = {"id": gid, "date": date, "venue": {"fullName": f"{home[2]} Stadium"}, "broadcasts": [{"names": ["Stan Sport" if key == "ucl" else "Optus Sport"]}],
+        comp = {"id": gid, "date": date, "venue": {"fullName": f"{home[2]} Stadium"}, "broadcasts": [{"names": [{"ucl": "Stan Sport", "alm": "Paramount+"}.get(key, "Optus Sport")]}],
                 "status": st, "competitors": comps, "details": details}
         events.append({"id": gid, "date": date, "shortName": f"{away[1]} @ {home[1]}", "status": st, "competitions": [comp]})
         summ = {"header": {"competitions": [comp]}, "gameInfo": {"venue": {"fullName": f"{home[2]} Stadium"}}}
@@ -180,20 +180,20 @@ def build(key, teams, league_name, zones):
             e["note"] = note
         entries.append(e)
     (out / "standings.json").write_text(json.dumps({"name": league_name, "seasons": [{"displayName": "2026-27"}],
-        "children": [{"name": f"2026-27 {league_name}" if key == "epl" else "League Phase", "standings": {"entries": entries}}]}))
+        "children": [{"name": f"2026-27 {league_name}" if key != "ucl" else "League Phase", "standings": {"entries": entries}}]}))
     (out / "teams.json").write_text(json.dumps({"sports": [{"leagues": [{"teams": [{"team": team_obj(t, key)} for t in teams]}]}]}))
     # ---- team pages
     for t in teams:
         w, d, l = recs[t[0]]
         (out / f"team_{t[0]}.json").write_text(json.dumps({"team": team_obj(t, key) | {"record": {"items": [{"type": "total", "summary": f"{w}-{d}-{l}"}]}}}))
         others = [x for x in teams if x[0] != t[0]]
-        n_games = 38 if key == "epl" else 8
+        n_games = {"epl": 38, "alm": 26}.get(key, 8)
         evs = []
         start = datetime(2026, 8, 15, 14, 0, tzinfo=timezone.utc)
         for k in range(n_games):
             opp = others[(k * 7 + t[0]) % len(others)]
             date = (start + timedelta(days=7 * k)).isoformat().replace("+00:00", "Z")
-            done = k < (15 if key == "epl" else 6)
+            done = k < (6 if key == "ucl" else 15)
             ms, os_ = rng.randint(0, 4), rng.randint(0, 3)
             hm = k % 2 == 0
             def c(tm, ha, sc, win):
@@ -227,8 +227,14 @@ def build(key, teams, league_name, zones):
     print(key, len(list(out.glob("*.json"))), "files")
 
 
+ALM = [(5321, "ADL", "Adelaide United FC", "ea413c"), (22344, "AUC", "Auckland FC", "000000"), (5326, "BRI", "Brisbane Roar FC", "f5a12d"),
+       (5325, "CCM", "Central Coast Mariners FC", "f5fe05"), (19340, "MAC", "Macarthur FC", "dbc242"), (11143, "MBC", "Melbourne City FC", "87cefa"),
+       (5328, "MBV", "Melbourne Victory", "104c94"), (5323, "NEW", "Newcastle Jets", "0000dd"), (5322, "PER", "Perth Glory FC", "562d84"),
+       (5327, "SYD", "Sydney FC", "87cefa"), (8352, "WEL", "Wellington Phoenix", "f5fe05"), (13696, "WSW", "Western Sydney Wanderers FC", "c60000")]
+
 build("epl", EPL, "English Premier League",
       [(1, 4, "#81D6AC", "Champions League"), (5, 5, "#B2D7F5", "Europa League"), (6, 6, "#FEDF8A", "Conference League qualifying"),
        (18, 20, "#FF7F84", "Relegation")])
 build("ucl", UCL, "UEFA Champions League",
       [(1, 8, "#81D6AC", "Round of 16"), (9, 24, "#B2D7F5", "Knockout round play-offs"), (25, 36, "#FF7F84", "Eliminated")])
+build("alm", ALM, "A-League", [])  # ESPN gives no zone notes for the A-League; the app adds the finals places
